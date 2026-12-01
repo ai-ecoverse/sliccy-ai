@@ -29,7 +29,7 @@
     "miniflare": "4.20260730.0",
     "monocart-coverage-reports": "3.2.1",
     "playwright-core": "1.65.1",
-    "semantic-release": "25.0.9",
+    "semantic-release": "26.0.1",
     "wrangler": "4.167.0",
     "ws": "8.23.0"
   }
