@@ -91,10 +91,11 @@ test('www GET/HEAD resolve the versioned DMG without forwarding redirect input o
   assert.deepEqual(upstream, []);
 });
 
-test('legacy, other platforms, and new-route lookalikes remain V6 requests', async () => {
+test('other platforms, and lookalikes of the new and the moved routes, remain V6 requests', async () => {
   upstream.length = 0;
   for (const path of [
-    '/download/slicc.dmg',
+    '/download/slicc.dmg.extra',
+    '/download/slicc.dmg/other',
     '/download/slicc.exe',
     '/download/slicc.AppImage',
     '/download/sliccy.dmg.extra',

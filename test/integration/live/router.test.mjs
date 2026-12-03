@@ -86,3 +86,22 @@ test('serves seven at www.sliccy.ai/7/ next to six', { skip: onlyMain }, async (
   const six = await get('https://www.sliccy.ai/status');
   assert.equal((await six.json()).service, 'slicc-tray-hub');
 });
+
+test("redirects six's moved downloads on www.sliccy.ai, and leaves the apex to six", {
+  skip: onlyMain,
+}, async () => {
+  const moved = {
+    '/download/slicc.dmg': 'https://www.sliccy.ai/download/sliccy.dmg',
+    '/install-cli': 'https://get.sliccy.ai/slicc',
+    '/install-cli.ps1': 'https://get.sliccy.ai/slicc.ps1',
+  };
+  for (const [path, location] of Object.entries(moved)) {
+    const response = await get(`https://www.sliccy.ai${path}`, { redirect: 'manual' });
+    assert.equal(response.status, 302, path);
+    assert.equal(response.headers.get('location'), location);
+    if (version) assert.equal(response.headers.get('x-sliccy-ai-version'), version);
+  }
+  const apex = await get('https://sliccy.ai/install-cli', { redirect: 'manual' });
+  assert.equal(apex.headers.get('x-sliccy-ai-version'), null);
+  assert.notEqual(apex.headers.get('location'), 'https://get.sliccy.ai/slicc');
+});
