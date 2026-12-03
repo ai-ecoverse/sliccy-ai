@@ -155,7 +155,7 @@ The bucket's lifecycle rule `branch-releases` expires everything under `branches
 
 ## Stable Sliccy Mac download
 
-`https://www.sliccy.ai/download/sliccy.dmg` is the version-independent download URL for the native [Sliccy Mac app](https://github.com/ai-ecoverse/sliccy-app/releases/latest). Sliccy requires Apple silicon and macOS 26.0 or newer. This is a separate release line from Sliccstart; the legacy `/download/slicc.dmg` and other platform downloads remain with V6.
+`https://www.sliccy.ai/download/sliccy.dmg` is the version-independent download URL for the native [Sliccy Mac app](https://github.com/ai-ecoverse/sliccy-app/releases/latest). Sliccy requires Apple silicon and macOS 26.0 or newer. This is a separate release line from Sliccstart. Sliccstart's legacy `/download/slicc.dmg` now redirects here (see [Six's moved downloads](#sixs-moved-downloads)); the other platform downloads remain with V6.
 
 - **Routing:** `www.sliccy.ai/download/sliccy.dmg*` takes precedence over tray-hub's `www.sliccy.ai/*`. The trailing wildcard catches query strings, as with `/7*`; the handler matches only the exact pathname and ignores query parameters. Lookalike paths still proxy unchanged to V6. Other hosts do not gain a download route. Installing this Cloudflare route requires the normal production rollout; uploading a PR preview version does not install routes.
 - **Discovery:** [`src/download.js`](src/download.js) fetches the public GitHub latest-release API for `ai-ecoverse/sliccy-app`, accepting only a stable published `vMAJOR.MINOR.PATCH` release and exactly one uploaded, nonempty `Sliccy-MAJOR.MINOR.PATCH.dmg`. Both the release page and asset URL must exactly match this repository, tag and filename. The endpoint returns **302** to that validated versioned asset for GET and HEAD, with an empty body; it never proxies the DMG bytes. It does not invent a `/latest/download/Sliccy.dmg` asset or accept a redirect target from the request.
@@ -198,7 +198,7 @@ A `*.sliccy.ai` label is either a seven deployment (`seven`, or a published slic
 
 | Label | What it is |
 |---|---|
-| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths on www reach this worker |
+| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths, the Sliccy DMG and six's moved downloads on www reach this worker |
 | `vault` | slicc-vault's production release |
 | `vault-preview` | slicc-vault's `main` release, as the preview vault for seven's previews |
 | `vault-<label>` | slicc-vault's branch previews (the prefix `vault-`) |
