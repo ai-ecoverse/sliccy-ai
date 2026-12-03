@@ -1,0 +1,47 @@
+name: Cloudflare spend
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+    inputs:
+      threshold_usd:
+        description: Alert threshold in USD a day
+        required: false
+        default: '3'
+      dry_run:
+        description: Estimate only, without opening, updating or closing the issue
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: cloudflare-spend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26
+
+      - name: Estimate yesterday's Cloudflare spend, then raise or resolve the issue
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          SPEND_THRESHOLD_USD: ${{ inputs.threshold_usd || vars.CLOUDFLARE_SPEND_THRESHOLD_USD || '3' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/spend.mjs
