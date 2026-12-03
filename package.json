@@ -19,7 +19,8 @@
     "lint": "slicc-lint",
     "format": "biome check --write .",
     "deploy": "wrangler deploy",
-    "test:live": "node --test 'test/integration/live/*.test.mjs'"
+    "test:live": "node --test 'test/integration/live/*.test.mjs'",
+    "hub": "node scripts/hub.mjs"
   },
   "devDependencies": {
     "@ai-ecoverse/cherry": "6.260.21",

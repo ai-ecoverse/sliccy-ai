@@ -1,9 +1,24 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { argv, env, exit } from 'node:process';
 import { setTimeout } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  boot,
+  checkVendor,
+  digestOf,
+  dryRun,
+  fetchVendor,
+  overridesOf,
+  paths,
+  probe,
+  readDeploy,
+  scope,
+  serving,
+  TARGETS,
+} from './hub.mjs';
 
 const bin =
   env.SLICCY_AI_WRANGLER ?? new URL('../node_modules/.bin/wrangler', import.meta.url).pathname;
@@ -63,17 +78,22 @@ function split(versions, note) {
   return output(entries, 'version-deploy', 'deployment_id');
 }
 
-function newestTag() {
-  const remote = env.SLICCY_AI_GIT_REMOTE ?? 'origin';
-  const refs = execFileSync('git', ['ls-remote', '--tags', remote, 'v*'], { encoding: 'utf8' });
-  const tags = [...refs.matchAll(/refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/gm)].map((m) => ({
+const remote = () => env.SLICCY_AI_GIT_REMOTE ?? 'origin';
+
+function sorted(text, pattern) {
+  const tags = [...text.matchAll(pattern)].map((m) => ({
     tag: m[1],
     parts: m.slice(2, 5).map(Number),
   }));
   tags.sort(
     (x, y) => x.parts[0] - y.parts[0] || x.parts[1] - y.parts[1] || x.parts[2] - y.parts[2]
   );
-  return tags.at(-1)?.tag;
+  return tags.map(({ tag }) => tag);
+}
+
+function newestTag() {
+  const refs = execFileSync('git', ['ls-remote', '--tags', remote(), 'v*'], { encoding: 'utf8' });
+  return sorted(refs, /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/gm).at(-1);
 }
 
 const tags = new Map();
@@ -235,6 +255,11 @@ function takeOut(version, plan) {
 }
 
 async function branch() {
+  const status = await ownBranch();
+  return Math.max(status, await hub('staging'));
+}
+
+async function ownBranch() {
   await quiet();
   const plan = decide(deployments());
   let entries;
@@ -287,12 +312,140 @@ async function production() {
     (deployment) => message(deployment) === `release ${release}` && stableOf(deployment) === version
   );
   const seen = new Set(list.slice(0, own < 0 ? list.length : own + 1).map(({ id }) => id));
+  let status = 1;
   try {
     await edge(version);
-    return live({ SLICCY_AI_VERSION: version });
+    status = live({ SLICCY_AI_VERSION: version });
   } finally {
     settle({ id: version, from: `release ${release}`, seen });
   }
+  const blocked = status === 0 ? undefined : "sliccy-ai's post-deploy tests failed";
+  return Math.max(status, await hub('production', blocked));
+}
+
+const hubTag = (digest) => `hub-${digest.slice(0, 12)}`;
+
+function hubWrangler(target, args) {
+  return wrangler([...args, '--config', paths().config, '--env', TARGETS[target].env]);
+}
+
+function hubLive(target) {
+  const latest = JSON.parse(hubWrangler(target, ['deployments', 'list', '--json']).stdout).at(-1);
+  if (!latest) return {};
+  const id = stableOf(latest);
+  const view = JSON.parse(hubWrangler(target, ['versions', 'view', id, '--json']).stdout || '{}');
+  return { id, tag: view?.annotations?.['workers/tag'] };
+}
+
+function shown(ref) {
+  const run = spawnSync('git', ['show', `${ref}:hub/deploy.json`], { encoding: 'utf8' });
+  return run.status === 0 ? JSON.parse(run.stdout) : null;
+}
+
+function before(target) {
+  if (target === 'staging') {
+    const base = env.GITHUB_BASE_REF;
+    if (!base) return undefined;
+    execFileSync('git', ['fetch', '--quiet', remote(), base], { stdio: 'ignore' });
+    return shown('FETCH_HEAD');
+  }
+  const current = `v${env.RELEASE_VERSION}`;
+  const tags = execFileSync('git', ['tag', '--merged', 'HEAD', '--list', 'v*'], {
+    encoding: 'utf8',
+  });
+  const previous = sorted(tags, /^(v(\d+)\.(\d+)\.(\d+))$/gm)
+    .filter((tag) => tag !== current)
+    .at(-1);
+  return previous ? shown(previous) : null;
+}
+
+function hubFailed(line) {
+  summary(`::error title=slicc-tray-hub::${line}`);
+  return 1;
+}
+
+function hubGate(target, blocked) {
+  const p = paths();
+  const approval = existsSync(p.deploy) ? (readDeploy(p)[target] ?? null) : null;
+  const what = target === 'production' ? 'release' : 'pull request';
+  if (!approval) return { skip: `the ${target} deploy is off in hub/deploy.json` };
+  const earlier = before(target);
+  if (earlier === undefined) return { skip: `the ${target} deploy runs only for a pull request` };
+  if (isDeepStrictEqual(earlier?.[target] ?? null, approval))
+    return { skip: `this ${what} doesn't change the ${target} approval in hub/deploy.json` };
+  const lock = JSON.parse(readFileSync(p.lock, 'utf8'));
+  const digest = digestOf(p);
+  if (approval.release !== lock.release || approval.digest !== digest)
+    return {
+      fail: `the ${target} approval names ${approval.release} ${String(approval.digest).slice(0, 12)}, but hub/ holds ${lock.release} ${digest.slice(0, 12)}`,
+    };
+  if (blocked) return { fail: blocked };
+  return { approval, lock, digest, tag: hubTag(digest) };
+}
+
+function hubTraffic(target, { tag, lock }) {
+  const staging = hubLive('staging');
+  if (target === 'staging')
+    return staging.tag === tag ? { skip: `${TARGETS.staging.name} already runs ${tag}` } : {};
+  if (staging.tag !== tag)
+    return {
+      fail: `${TARGETS.staging.name} runs ${staging.tag ?? 'an untagged version'}, not ${tag}; production deploys only what staging runs`,
+    };
+  const versions = JSON.parse(hubWrangler(target, ['versions', 'list', '--json']).stdout);
+  if (versions.some((v) => v.annotations?.['workers/tag'] === tag))
+    return { skip: `${TARGETS.production.name} already has a version tagged ${tag}` };
+  const { versionId } = lock.asset;
+  const live = hubLive(target).id;
+  if (versionId && live !== versionId)
+    return {
+      fail: `${TARGETS.production.name} runs ${live}, not ${versionId}, the version ${lock.release} deployed, so the rollback target isn't the release's`,
+    };
+  return {};
+}
+
+async function hubReady(target, approval) {
+  await fetchVendor();
+  const { release, config } = checkVendor();
+  const overrides = overridesOf(config, release, target);
+  if (!isDeepStrictEqual(overrides, approval.overrides))
+    return `${target}'s flags differ from the release's by ${overrides.join(' ') || 'nothing'}, but the approval records ${approval.overrides?.join(' ') || 'nothing'}`;
+  dryRun(target);
+  await boot(target);
+  return config;
+}
+
+async function hub(target, blocked) {
+  const { name, origin } = TARGETS[target];
+  const gate = hubGate(target, blocked);
+  if (gate.skip) return summary(`${name}: ${gate.skip}, so nothing is deployed`) ?? 0;
+  if (gate.fail) return hubFailed(`${gate.fail}; nothing deployed`);
+  const traffic = hubTraffic(target, gate);
+  if (traffic.skip) return summary(`${name}: ${traffic.skip}, so nothing is deployed`) ?? 0;
+  if (traffic.fail) return hubFailed(`${traffic.fail}; nothing deployed`);
+  const config = await hubReady(target, gate.approval);
+  if (typeof config === 'string') return hubFailed(`${config}; nothing deployed`);
+  const previous = hubLive(target).id ?? 'the version live before';
+  const back = `wrangler rollback ${previous} --name ${name} --message "roll back ${gate.tag}"`;
+  summary(`${name}: ${previous} is live before this deploy; to roll back, ${back}`);
+  const note = `hub ${gate.lock.release} ${gate.digest.slice(0, 12)} by sliccy-ai ${label}`;
+  const { entries } = hubWrangler(target, ['deploy', '--tag', gate.tag, '--message', note]);
+  const version = output(entries, 'deploy', 'version_id');
+  summary(`Deployed ${gate.lock.release} to ${name} as version ${version} (${gate.tag})`);
+  try {
+    await serving(origin, version);
+    const part = scope(config, target);
+    await probe(fetch, origin, {
+      flags: part.vars?.FEATURE_FLAGS,
+      version,
+      ui: join(paths().hub, part.assets.directory),
+    });
+  } catch (error) {
+    return hubFailed(
+      `${name} ${version} failed its checks: ${error.message}; to roll back, ${back}`
+    );
+  }
+  summary(`${name} ${version} passed its checks on ${origin}`);
+  return 0;
 }
 
 function fork() {

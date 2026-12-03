@@ -3,3 +3,4 @@ coverage/
 artifacts/
 test/unit/
 .wrangler/
+hub/vendor/
