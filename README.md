@@ -416,7 +416,7 @@ Support works once these manual steps are done:
 Durable Objects duration is the meter behind past overspend: look for WebSockets that don't hibernate, or alarm loops, first. Keep the rates in step with Cloudflare's [Workers](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) pricing.
 
 It needs:
-- **`CLOUDFLARE_API_TOKEN`:** the organization secret, shared with this repository, which also carries the reviewers' screenshots. It needs **Account Analytics: Read**; without it the run fails with `Cloudflare GraphQL → 403` and names the permission;
+- **`CLOUDFLARE_API_TOKEN`:** a repository secret that only this workflow reads: a token with **Account Analytics: Read** and nothing else; without it the run fails with `Cloudflare GraphQL → 403` and names the permission;
 - **`CLOUDFLARE_ACCOUNT_ID`:** a repository variable;
 - **`CLOUDFLARE_SPEND_THRESHOLD_USD`:** an optional repository variable that replaces the `$3`.
 
@@ -482,7 +482,7 @@ Both need the `SLICCY_AI_DEPLOY_TOKEN` secret, an account token with:
 - Workers Scripts Write on the account;
 - Workers Routes Write and Zone Read on `sliccy.ai` and on `sliccy.now`.
 
-`scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. The pipeline never passes its own `CLOUDFLARE_API_TOKEN` (the reviewers' screenshot token) to `deploy` or `after-release`, hence the separate name.
+`scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. `ci.yml` passes the pipeline no `CLOUDFLARE_API_TOKEN`: the repository secret of that name is the spend monitor's read-only analytics token, hence the separate name for the deploy token.
 
 That token can change every Worker on the account, SLICC v6's `slicc-tray-hub` included. So it is **not** a repository secret, which any pushed branch could read by changing the workflow. It's stored in two GitHub environments, and `ci.yml` hands it only to the two jobs that deploy (`deploy-secrets` and `release-secrets`):
 - **`production`:** the release job's. Its deployment branch policy allows `main` only, so a branch that names `production` in its workflow is refused before the job starts.
