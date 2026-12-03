@@ -27,7 +27,7 @@ export function opspile(extra = {}) {
   const worker = new Miniflare({
     modules: true,
     modulesRules: [
-      { type: 'Text', include: ['**/cherry/dist/preview-bridge.js'] },
+      { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
       { type: 'ESModule', include: ['**/*.js'] },
     ],
     scriptPath: fileURLToPath(new URL(config.main, root)),
