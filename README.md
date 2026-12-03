@@ -183,7 +183,7 @@ A `*.sliccy.ai` label is either a seven deployment (`seven`, or a published slic
 
 | Label | What it is |
 |---|---|
-| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`); only seven's `/7`, `/os/` and `/oauth/client.json` paths on www reach this worker |
+| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths on www reach this worker |
 | `vault` | slicc-vault's production release |
 | `vault-preview` | slicc-vault's `main` release, as the preview vault for seven's previews |
 | `vault-<label>` | slicc-vault's branch previews (the prefix `vault-`) |
@@ -400,6 +400,41 @@ Support works once these manual steps are done:
 
 **On www:** `www.sliccy.ai` is one origin for SLICC 6 and seven's `/7/`. A token seven holds there is visible to SLICC 6's pages on www, through script or its service worker. That includes the IMS token the Support API sends, which is the same token seven's existing Adobe sign-in already holds on www. `/7/api/support/*` adds no new exposure, and same-origin is the only check it can make: a SLICC 6 page holding the token could call it too.
 
+## slicc-tray-hub from this repository
+
+SLICC 6's own Worker, `slicc-tray-hub`, keeps serving `www.sliccy.ai/*` and `sliccy.ai/*` after ai-ecoverse/slicc is archived: the tray hub and its Durable Objects, Adobe IMS's relay at `/auth/callback`, `/fonts`, `/rel/*`, `/api/flags`, the cloud cones, and six's UI. [`hub/`](hub/) deploys it from here as a second Worker under the same script name, so nothing about it moves: no Durable Object migration, no route change, and this worker's `V6` and `TRAY_HUB` bindings stay as they are. Folding its routes into this worker is a later step.
+
+- **What's deployed:** a slicc release's `slicc-tray-hub-<version>.tgz` asset, exactly as that release built it: the bundle (`hub/index.js`, one ES module), six's `wrangler.jsonc`, its `dist/ui` as the static assets, a `manifest.json` and a `SHA256SUMS` over every file. None of it is in git, because the bundle and the UI carry the comments and license headers this repository's rules forbid. [`hub/vendor.json`](hub/vendor.json) pins it: the tag, its commit, and the asset's SHA-256, its `SHA256SUMS`'s and its manifest's contents.
+- **The config:** [`hub/wrangler.json`](hub/wrangler.json) is the release's `wrangler.jsonc` with its comments dropped and only these changes: `account_id`; `main` the vendored bundle, with `no_bundle: true` and `find_additional_modules: false`; `assets.directory` the vendored UI; `$schema`; and any flag overrides (below). Everything else stays: the name, `compatibility_date` and `compatibility_flags`, `workers_dev`, observability, the routes, vars, R2 buckets (`ASSET_ARCHIVE`, `PREVIEW_STORAGE`), Durable Objects and their migrations `v1`, `v2-cloud-sessions` and `v3-webhook-homes`, and `env.staging` (`slicc-tray-hub-staging`, no routes). A release with any other migration is refused.
+- **Secrets** stay on the Workers on Cloudflare; nothing here sets, reads or deletes one, and a deploy keeps them. Vars are the config's, so a deploy replaces any set in the dashboard, as six's own deploys did.
+- **Flags:** `FEATURE_FLAGS` is the kill switch for six's final features, and it lives here now. Each environment takes the release's own value for every flag (staging's and production's can differ), unless `hub/vendor.json` records an override for it. Every vendor prints each flag that changes and each override, an override the release has caught up with is dropped, and an override has to be named when it's approved.
+
+`npm run hub -- <command>` ([`scripts/hub.mjs`](scripts/hub.mjs)):
+
+| command | does |
+|---|---|
+| `vendor <tag>` | downloads the tag's asset, checks it against the release's `release-artifacts.json`, every file against `SHA256SUMS`, and the manifest against the tag's commit, then writes `hub/vendor.json`, `hub/wrangler.json` and the gitignored `hub/vendor/`, and resets any approval it no longer matches (`--file <tgz>` takes a local copy instead) |
+| `fetch` | downloads the pinned asset into `hub/vendor/`, refusing other bytes |
+| `check` | the vendored files against `SHA256SUMS`, `hub/wrangler.json` against the release's config, a wrangler dry run per environment that must upload the vendored bundle byte for byte, and the bundle booted in Miniflare per environment (`/status`, `/api/flags`, `POST /tray` and an asset) |
+| `flag <production\|staging> <base/<flag>\|floats/<float>/<flag>> <value\|default>` | records an override, or drops it with `default` |
+| `approve <staging\|production> [--override <path>=<value>]...` | approves the current digest (`hub/vendor.json` and `hub/wrangler.json`) for that environment in [`hub/deploy.json`](hub/deploy.json), naming every override; production only for the digest staging is approved for |
+| `stage <tag>` | `vendor <tag>`, then `approve staging` |
+| `status` | the pinned release, the digest and both approvals |
+
+**Deploys,** by [`scripts/deploy.mjs`](scripts/deploy.mjs), are off until `hub/deploy.json` approves one, and each approval deploys once:
+- **Staging:** a pull request that changes the `staging` approval deploys `slicc-tray-hub-staging` from its deploy job, unless staging already runs that digest. Pull requests never deploy `slicc-tray-hub`.
+- **Production:** only the release whose commits change the `production` approval since the previous release deploys `slicc-tray-hub`, after this worker's own deploy and post-deploy tests pass, and only if:
+  - the approval matches the digest and its overrides match how the flags differ from the release's;
+  - `slicc-tray-hub-staging` runs that digest;
+  - `slicc-tray-hub` has no version tagged with it yet;
+  - what's live is the version the slicc release deployed, when its manifest names one.
+- **Every deploy** fetches and checks the asset first, writes the version that was live and the command to roll back to it into the job summary, runs `wrangler deploy --config hub/wrangler.json` tagged `hub-<digest>`, waits until `/status` names the new version, and checks `/status`, `/api/flags`, `POST /tray` and an asset. A failed check fails the job with the rollback command; nothing rolls back by itself.
+- **A normal release,** one that leaves `hub/deploy.json` alone, makes no wrangler call for either hub Worker.
+
+**Rolling back** `slicc-tray-hub`: `wrangler rollback <version> --name slicc-tray-hub --message "<why>"`, or Deployments → Rollback in the dashboard, to the version the job summary named. The hub keeps the same Durable Object classes and migrations, so a rollback to six's own last deploy is allowed, and nothing in this repository deploys the hub again until a new approval does.
+
+**Putting a slicc release live:** `npm run hub -- stage <tag>` on a branch, then a pull request; its deploy job stages it and checks it. Then `npm run hub -- approve production` in a `fix(hub):` pull request, merged with the production OK; its release deploys it.
+
 ## Develop
 
 ```sh
@@ -410,7 +445,7 @@ npm run lint
 
 `npm test` runs the router in workerd through [Miniflare](https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare) against a local R2 bucket, using `wrangler.json` for the compatibility date and bindings. The serve hub's tests (`serve.test.mjs`) run the `ServeHost` Durable Object with a fake publisher ([`publisher.mjs`](test/integration/publisher.mjs)) that speaks the socket protocol, flow control included, and a stand-in `slicc-preview` behind `V6_PREVIEW`; `SERVE_LIMITS` (a JSON object, unset in production) shortens the hub's timeouts and bounds for them. The ntfy tests run the `NtfyHome` Durable Object and a stand-in `slicc-tray-hub` that exports a `SessionTrayDurableObject`, reached through the same cross-script binding as in production. The Adobe Support tests (`support.test.mjs`) answer for the Opspile portal with Miniflare's `outboundService` ([`opspile.mjs`](test/integration/opspile.mjs)), with made-up secrets.
 
-`deploy.test.mjs` runs [`scripts/deploy.mjs`](scripts/deploy.mjs) against a stand-in wrangler and a fixture git repository with release tags, so the pull request deploy's choice of the stable version is tested without Cloudflare.
+`deploy.test.mjs` runs [`scripts/deploy.mjs`](scripts/deploy.mjs) against a stand-in wrangler and a fixture git repository with release tags, so the pull request deploy's choice of the stable version, and when the hub deploys, are tested without Cloudflare. `hub.test.mjs` runs [`scripts/hub.mjs`](scripts/hub.mjs) against release assets it builds itself ([`hub.mjs`](test/integration/hub.mjs)), with a small stand-in bundle that the check boots in Miniflare.
 
 ## CI, releases and deploys
 
@@ -421,14 +456,15 @@ CI is one caller workflow, [`ci.yml`](.github/workflows/ci.yml), that runs [slic
 - **`main`:** semantic-release, in the `production` environment. It tags `vX.Y.Z` and writes a GitHub release from the conventional commits; nothing goes to npm (`release.config.mjs` has no npm plugin). `fix:` and `feat:` release; `chore:`, `ci:`, `docs:` and `test:` don't, so a Renovate `chore(deps)` merge deploys nothing until the next release.
 
 [`scripts/deploy.mjs`](scripts/deploy.mjs) does both deploys:
-- **A release (`after-release`):** `wrangler deploy`, tagged with the release, then the post-deploy tests against the version it just deployed. A re-run of the release job deploys the version that release already uploaded, so each tag names one version. A push to `main` that releases nothing deploys nothing.
+- **A release (`after-release`):** `wrangler deploy`, tagged with the release, then the post-deploy tests against the version it just deployed. A re-run of the release job deploys the version that release already uploaded, so each tag names one version. A push to `main` that releases nothing deploys nothing. Then `slicc-tray-hub`, only if the release approves it (see [slicc-tray-hub from this repository](#slicc-tray-hub-from-this-repository)).
 - **A pull request (`deploy`):**
   1. wait while another branch's version is in the deployment (up to 10 minutes);
   2. `wrangler versions upload`;
   3. add that version to the live deployment at 0% of the traffic, next to the stable version read just before;
   4. wait, up to 90 seconds, until `seven`, `vault`, `ntfy`, `mcpcat` and `get.sliccy.ai` each answer from it three times in a row, since the edge picks up a new deployment a few seconds after wrangler returns (a release waits the same way);
   5. run the post-deploy tests against it, even if the wait gave up;
-  6. put the version at 100% back alone, even if the tests fail.
+  6. put the version at 100% back alone, even if the tests fail;
+  7. deploy `slicc-tray-hub-staging`, only if the pull request changes its approval.
 
   Production traffic never reaches the branch's version. The pipeline's deploy job can't share a lock or a concurrency group with the release, so the script keeps one rule instead: the version at 100% is the one at 100% in the newest deployment a branch job didn't write (a release, or a rollback by hand). Every deployment a branch job writes has a message starting `post-deploy tests for `, and:
   - the stable version is decided once, before the job writes anything, and kept by version id through every later switch, put-back and cleanup, so the job's own writes pushing that deployment out of the history don't change it; only a release or rollback by hand that lands during the job replaces it. It's read from that newest other deployment, not from whatever is live. `wrangler deployments list` only returns the last 10, so when every one of those is a branch job's, the stable version is the one tagged with the newest `v*` git tag of this repository, never an older one, deployed by its version id (found in `wrangler versions list`, or among the versions in the deployment history), since wrangler's `--version-tag` doesn't find it; if no deployable version has that tag, the job fails without switching anything;
