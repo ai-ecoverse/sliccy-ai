@@ -400,6 +400,28 @@ Support works once these manual steps are done:
 
 **On www:** `www.sliccy.ai` is one origin for SLICC 6 and seven's `/7/`. A token seven holds there is visible to SLICC 6's pages on www, through script or its service worker. That includes the IMS token the Support API sends, which is the same token seven's existing Adobe sign-in already holds on www. `/7/api/support/*` adds no new exposure, and same-origin is the only check it can make: a SLICC 6 page holding the token could call it too.
 
+## Cloudflare spend monitor
+
+[`spend.yml`](.github/workflows/spend.yml) is a daily tripwire for Cloudflare overspend on the whole account, moved from SLICC 6's `cloudflare-spend-monitor.yml` before that repository is archived. It runs at 06:30 UTC, once the UTC day has closed, and [`scripts/spend.mjs`](scripts/spend.mjs) does the rest:
+1. **Usage:** one GraphQL Analytics query for the previous complete UTC day, for the three meters that drive cost on this account. Cloudflare has no per-day billing API.
+2. **Estimate:** each meter is priced at the Workers Paid rate, after its monthly free allocation is spread over the days of the month. The total is an estimate, not the billed amount, and leaves out the plan's base fee.
+3. **Issue:** over the threshold (`$3` a day by default), it opens a `cloudflare-spend` issue with the meter table, or comments it on the one already open. Back under, it comments on that issue and closes it.
+
+| Meter | Rate | Free each month |
+| --- | --- | --- |
+| Durable Objects duration (128 MB × active time) | $12.50 a million GB-s | 400,000 GB-s |
+| Durable Objects requests | $0.15 a million | 1,000,000 |
+| Workers requests | $0.30 a million | 10,000,000 |
+
+Durable Objects duration is the meter behind past overspend: look for WebSockets that don't hibernate, or alarm loops, first. Keep the rates in step with Cloudflare's [Workers](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) pricing.
+
+It needs:
+- **`CLOUDFLARE_API_TOKEN`:** the organization secret, shared with this repository, which also carries the reviewers' screenshots. It needs **Account Analytics: Read**; without it the run fails with `Cloudflare GraphQL → 403` and names the permission;
+- **`CLOUDFLARE_ACCOUNT_ID`:** a repository variable;
+- **`CLOUDFLARE_SPEND_THRESHOLD_USD`:** an optional repository variable that replaces the `$3`.
+
+Run it by hand from Actions with `workflow_dispatch`: `threshold_usd` overrides the threshold for that run, and `dry_run` estimates and writes the step summary without opening, updating or closing the issue. `spend.test.mjs` runs the script against a stand-in `fetch` and a stand-in `gh`.
+
 ## Develop
 
 ```sh
