@@ -62,7 +62,8 @@
         "agentic-memory": "off",
         "compact-on-idle": "on",
         "memory-v2": "off",
-        "live-model-catalog": "on"
+        "live-model-catalog": "on",
+        "seven-default": "off"
       },
       "floats": {
         "standalone": {},
@@ -153,7 +154,8 @@
             "agentic-memory": "off",
             "compact-on-idle": "on",
             "memory-v2": "off",
-            "live-model-catalog": "on"
+            "live-model-catalog": "on",
+            "seven-default": "on"
           },
           "floats": {
             "standalone": {},
