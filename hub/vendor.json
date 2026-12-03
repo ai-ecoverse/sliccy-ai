@@ -1,0 +1,9 @@
+{
+  "release": "v6.260.44",
+  "commit": "6a389a469c95865fde63b9d0dbffccfdc229ecbb",
+  "asset": null,
+  "flags": {
+    "production": {},
+    "staging": {}
+  }
+}
