@@ -337,26 +337,41 @@ function hubLive(target) {
   return { id, tag: view?.annotations?.['workers/tag'] };
 }
 
+const gitOut = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+
 function shown(ref) {
-  const run = spawnSync('git', ['show', `${ref}:hub/deploy.json`], { encoding: 'utf8' });
-  return run.status === 0 ? JSON.parse(run.stdout) : null;
+  const commit = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (commit.status !== 0) throw new Error(`${ref} is not a commit in this checkout`);
+  if (gitOut('ls-tree', '--name-only', ref, '--', 'hub/deploy.json') === '') return null;
+  return JSON.parse(gitOut('show', `${ref}:hub/deploy.json`));
+}
+
+function released() {
+  if (gitOut('rev-parse', '--is-shallow-repository') === 'true')
+    throw new Error(
+      "this checkout is shallow, so the release before this one can't be found; the release job needs fetch-depth: 0"
+    );
+  const current = `v${env.RELEASE_VERSION}`;
+  const tags = sorted(
+    gitOut('tag', '--merged', 'HEAD', '--list', 'v*'),
+    /^(v(\d+)\.(\d+)\.(\d+))$/gm
+  );
+  if (!tags.includes(current))
+    throw new Error(`this checkout has no tag ${current} on HEAD; the release job must fetch tags`);
+  const previous = tags.filter((tag) => tag !== current).at(-1);
+  if (!previous)
+    throw new Error(
+      `this checkout has no release tag before ${current}; the release job must fetch every tag`
+    );
+  return shown(previous);
 }
 
 function before(target) {
-  if (target === 'staging') {
-    const base = env.GITHUB_BASE_REF;
-    if (!base) return undefined;
-    execFileSync('git', ['fetch', '--quiet', remote(), base], { stdio: 'ignore' });
-    return shown('FETCH_HEAD');
-  }
-  const current = `v${env.RELEASE_VERSION}`;
-  const tags = execFileSync('git', ['tag', '--merged', 'HEAD', '--list', 'v*'], {
-    encoding: 'utf8',
-  });
-  const previous = sorted(tags, /^(v(\d+)\.(\d+)\.(\d+))$/gm)
-    .filter((tag) => tag !== current)
-    .at(-1);
-  return previous ? shown(previous) : null;
+  if (target === 'production') return released();
+  const base = env.GITHUB_BASE_REF;
+  if (!base) return undefined;
+  execFileSync('git', ['fetch', '--quiet', remote(), base], { stdio: 'ignore' });
+  return shown('FETCH_HEAD');
 }
 
 function hubFailed(line) {
@@ -369,7 +384,14 @@ function hubGate(target, blocked) {
   const approval = existsSync(p.deploy) ? (readDeploy(p)[target] ?? null) : null;
   const what = target === 'production' ? 'release' : 'pull request';
   if (!approval) return { skip: `the ${target} deploy is off in hub/deploy.json` };
-  const earlier = before(target);
+  let earlier;
+  try {
+    earlier = before(target);
+  } catch (error) {
+    return {
+      fail: `can't tell whether this ${what} changes the ${target} approval: ${error.message}`,
+    };
+  }
   if (earlier === undefined) return { skip: `the ${target} deploy runs only for a pull request` };
   if (isDeepStrictEqual(earlier?.[target] ?? null, approval))
     return { skip: `this ${what} doesn't change the ${target} approval in hub/deploy.json` };
