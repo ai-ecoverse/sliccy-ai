@@ -475,6 +475,7 @@ function setupHub({
   edit,
   tagged = true,
   live = 'six-prod',
+  absent = false,
 } = {}) {
   const fixture = setup({ tags: [], versions: released });
   const { repo } = fixture;
@@ -486,8 +487,9 @@ function setupHub({
     if (production) hubCli(repo, ['approve', 'production']);
   };
   if (earlier) approve();
-  else writeFileSync(deploy, JSON.stringify(off));
-  git(repo, 'add', 'wrangler.json', '.gitignore', 'hub/vendor.json', 'hub/wrangler.json', deploy);
+  else if (!absent) writeFileSync(deploy, JSON.stringify(off));
+  const tracked = ['wrangler.json', '.gitignore', 'hub/vendor.json', 'hub/wrangler.json'];
+  git(repo, 'add', ...tracked, ...(absent ? [] : [deploy]));
   commit(repo, 'hub');
   git(repo, 'tag', 'v1.9.0');
   git(repo, 'tag', 'v1.10.0');
@@ -653,4 +655,42 @@ test('a hub version that fails its checks fails the job and names the rollback',
     result.stdout,
     /slicc-tray-hub-staging staging-1 failed its checks: .*still names stale.*; to roll back, wrangler rollback six-staging/
   );
+});
+
+test('a release after one without hub/deploy.json counts its approval as new', () => {
+  const { result, calls } = run(setupHub({ absent: true }), release);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.equal(hubDeploys(calls, '').length, 1);
+});
+
+test('a release checkout without the tags it needs fails loudly and deploys no hub', () => {
+  const cases = [
+    [
+      ['v1.9.0', 'v1.10.0'],
+      /no release tag before v1\.11\.0; the release job must fetch every tag/,
+    ],
+    [['v1.9.0', 'v1.10.0', 'v1.11.0'], /no tag v1\.11\.0 on HEAD; the release job must fetch tags/],
+  ];
+  for (const [tags, pattern] of cases) {
+    const fixture = setupHub();
+    git(fixture.repo, 'tag', '-d', ...tags);
+    const { result, calls } = run(fixture, release);
+    assert.equal(result.status, 1);
+    assert.deepEqual(hubCalls(calls), []);
+    assert.match(
+      result.stdout,
+      /::error title=slicc-tray-hub::can't tell whether this release changes/
+    );
+    assert.match(result.stdout, pattern);
+  }
+});
+
+test('a shallow release checkout fails loudly and deploys no hub', () => {
+  const fixture = setupHub();
+  const shallow = join(fixture.dir, 'shallow');
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${fixture.repo}`, shallow]);
+  const { result, calls } = run({ ...fixture, cwd: shallow }, release);
+  assert.equal(result.status, 1);
+  assert.deepEqual(hubCalls(calls), []);
+  assert.match(result.stdout, /this checkout is shallow.*needs fetch-depth: 0; nothing deployed/);
 });

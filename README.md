@@ -428,6 +428,7 @@ SLICC 6's own Worker, `slicc-tray-hub`, keeps serving `www.sliccy.ai/*` and `sli
   - `slicc-tray-hub-staging` runs that digest;
   - `slicc-tray-hub` has no version tagged with it yet;
   - what's live is the version the slicc release deployed, when its manifest names one.
+  - whether the release changes the approval is read from `hub/deploy.json` at the newest `v*` tag before this release's own, so the release job needs the full history and its tags. slicc-shared-web's release job checks out with `fetch-depth: 0` and fetches the tags before `after-release`; in a shallow checkout, or one missing this release's tag or the one before it, an approved hub deploy fails the job instead of guessing. A release whose previous tag has no `hub/deploy.json` counts every approval as new.
 - **Every deploy** fetches and checks the asset first, writes the version that was live and the command to roll back to it into the job summary, runs `wrangler deploy --config hub/wrangler.json` tagged `hub-<digest>`, waits until `/status` names the new version, and checks `/status`, `/api/flags`, `POST /tray` and an asset. A failed check fails the job with the rollback command; nothing rolls back by itself.
 - **A normal release,** one that leaves `hub/deploy.json` alone, makes no wrangler call for either hub Worker.
 
