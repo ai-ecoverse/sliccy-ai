@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.5.5
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.5.6
     secrets:
       PIPELINE_DEPLOY_SECRET_1: ${{ secrets.PIPELINE_DEPLOY_SECRET_1 }}
       PIPELINE_RELEASE_SECRET_1: ${{ secrets.PIPELINE_RELEASE_SECRET_1 }}
