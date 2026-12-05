@@ -100,7 +100,9 @@ globalThis.fetch = async (url, init = {}) => {
   const calls = (seen.get(url) ?? 0) + 1;
   seen.set(url, calls);
   if (process.env.FAKE_EDGE_LOG) appendFileSync(process.env.FAKE_EDGE_LOG, url + ' ' + asked + '\\n');
-  const served = lag !== 'never' && calls > Number(lag) ? asked : 'stable';
+  const [from, count] = JSON.parse(process.env.FAKE_EDGE_STALE ?? '{}')[url] ?? [];
+  const stale = calls >= from && (count === null || calls < from + count);
+  const served = lag !== 'never' && calls > Number(lag) && !stale ? asked : 'stable';
   return new Response('ok', { headers: { 'x-sliccy-ai-version': served } });
 };
 `;
@@ -449,6 +451,81 @@ test('a release waits for the edge to serve it before its live tests', () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /The edge served deployed-2 on 5 hosts after/);
+});
+
+const liveHelper = new URL('live/live.mjs', import.meta.url).pathname;
+const client = 'https://seven.sliccy.ai/oauth/client.json';
+
+function checking(fixture) {
+  const check = join(fixture.dir, 'check.mjs');
+  writeFileSync(
+    check,
+    `import assert from 'node:assert/strict';
+import { get, version } from ${JSON.stringify(liveHelper)};
+const response = await get(${JSON.stringify(client)});
+assert.equal(response.headers.get('x-sliccy-ai-version'), version);
+`
+  );
+  return { SLICCY_AI_LIVE: `node ${check}`, SLICCY_AI_RETRY_MS: '1' };
+}
+
+test('a live request the stable version answers after the edge was ready is retried, reported, and then asserted against the branch version', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const log = join(fixture.dir, 'edge.log');
+  const { result, latest } = run(fixture, {
+    ...checking(fixture),
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, 2] }),
+    FAKE_EDGE_LOG: log,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /The edge served branch-2 on 5 hosts/);
+  for (const retry of [1, 2])
+    assert.match(
+      result.stdout,
+      new RegExp(
+        `::warning title=Live tests::GET ${client} was answered by version stable, not branch-2; retry ${retry} of 7\n`
+      )
+    );
+  assert.doesNotMatch(result.stdout, /retry 3 of/);
+  const asked = readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => line.startsWith(client));
+  assert.deepEqual(asked, Array(3).fill(`${client} branch-2`));
+  assert.deepEqual(latest.versions, [{ version_id: 'release-new', percentage: 100 }]);
+});
+
+test('a live request the stable version keeps answering fails the deploy after bounded retries, and the branch version is still taken out', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const { result, latest } = run(fixture, {
+    ...checking(fixture),
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, null] }),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /retry 7 of 7\n/);
+  assert.doesNotMatch(result.stdout, /retry 8 of/);
+  assert.match(
+    result.stderr,
+    new RegExp(`GET ${client} was answered by stable, never by branch-2, in 8 attempts`)
+  );
+  assert.match(result.stdout, /Took branch-2 back out of the deployment/);
+  assert.deepEqual(latest.versions, [{ version_id: 'release-new', percentage: 100 }]);
+});
+
+test('a release retries a live request the previous version answers, the same way', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const { result } = run(fixture, {
+    ...checking(fixture),
+    mode: 'production',
+    RELEASE_VERSION: '1.11.0',
+    GITHUB_REF_NAME: 'main',
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, 1] }),
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    new RegExp(`GET ${client} was answered by version stable, not deployed-2; retry 1 of 7\n`)
+  );
 });
 
 const hubScript = new URL('../../scripts/hub.mjs', import.meta.url).pathname;
