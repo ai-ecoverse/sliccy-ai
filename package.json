@@ -20,7 +20,8 @@
     "format": "biome check --write .",
     "deploy": "wrangler deploy",
     "test:live": "node --test 'test/integration/live/*.test.mjs'",
-    "hub": "node scripts/hub.mjs"
+    "hub": "node scripts/hub.mjs",
+    "probe:turn": "node scripts/turn-probe.mjs"
   },
   "devDependencies": {
     "@ai-ecoverse/slicc-serve-bridge": "1.5.3",
