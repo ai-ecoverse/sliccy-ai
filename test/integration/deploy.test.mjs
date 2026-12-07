@@ -136,9 +136,14 @@ function setup({ tags, versions, inject = [], live = 'release-new' }) {
 }
 
 function run({ repo, wrangler, state, dir, cwd }, { mode = 'branch', ...extra } = {}) {
-  const { GITHUB_STEP_SUMMARY: _summary, GITHUB_EVENT_PATH: _event, ...rest } = env;
+  const {
+    GITHUB_STEP_SUMMARY: _summary,
+    GITHUB_EVENT_PATH: _event,
+    GITHUB_BASE_REF: _base,
+    ...rest
+  } = env;
   const result = spawnSync('node', [script, mode], {
-    cwd,
+    cwd: cwd ?? dir,
     encoding: 'utf8',
     env: {
       ...rest,
@@ -770,4 +775,16 @@ test('a shallow release checkout fails loudly and deploys no hub', () => {
   assert.equal(result.status, 1);
   assert.deepEqual(hubCalls(calls), []);
   assert.match(result.stdout, /this checkout is shallow.*needs fetch-depth: 0; nothing deployed/);
+});
+
+test("the deploy script's tests never read this repository's own hub approvals", () => {
+  const { result, calls } = run(setup({ tags: ['v1.9.0', 'v1.10.0'], versions: released }), {
+    GITHUB_BASE_REF: 'main',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(hubCalls(calls), []);
+  assert.match(
+    result.stdout,
+    /slicc-tray-hub-staging: the staging deploy is off in hub\/deploy\.json/
+  );
 });
