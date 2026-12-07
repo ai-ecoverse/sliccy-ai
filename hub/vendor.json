@@ -1,17 +1,17 @@
 {
-  "release": "v6.261.0",
-  "commit": "502f9c15028f8ce864176092fcef8533e70757d0",
+  "release": "v6.262.4",
+  "commit": "7246a191bc08ed74394c32b2dc6d95109e88a80e",
   "asset": {
-    "name": "slicc-tray-hub-6.261.0.tgz",
-    "sha256": "5a9d1a82cc858ae4896f399d621039378b85db2b2900dcce707d3a59f7e21837",
-    "sums": "86e0899371e9bafafa81699d54150077ad4a587b8308adc8ed65cad5e445f3ed",
+    "name": "slicc-tray-hub-6.262.4.tgz",
+    "sha256": "ea8b0e5165e58a0f97c5d825244b8e7c49770d704694c9abb35a79a8f7bfdaf1",
+    "sums": "96c191a0b19ea05a4b43fdf761621f62bcc73e805df3d0161d488ffa7968780d",
     "config": "wrangler.jsonc",
     "main": "hub/index.js",
     "assets": "ui",
     "gate": "deploy",
     "deployed": true,
-    "versionId": "a3d2aef4-05ec-4603-ac1b-9ab6ee2493fa",
-    "wrangler": "4.168.0"
+    "versionId": "65c79405-0011-4352-bd6b-18cf1509d089",
+    "wrangler": "4.169.1"
   },
   "flags": {
     "production": {},
