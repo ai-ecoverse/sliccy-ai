@@ -436,6 +436,13 @@ SLICC 6's own Worker, `slicc-tray-hub`, keeps serving `www.sliccy.ai/*` and `sli
 
 **Putting a slicc release live:** `npm run hub -- stage <tag>` on a branch, then a pull request; its deploy job stages it and checks it. Then `npm run hub -- approve production` in a `fix(hub):` pull request, merged with the production OK; its release deploys it.
 
+**Checking TURN by hand:** `npm run probe:turn -- staging|production|<origin>` ([`scripts/turn-probe.mjs`](scripts/turn-probe.mjs)) proves the hub still holds working TURN credentials, a secret no deploy check touches. Nothing runs it automatically: not the pipeline, and not the deploy gate. It:
+1. reads `/status`, and names the version that answered;
+2. creates a tray, attaches as its leader and opens the leader socket, waiting for `leader.connected`;
+3. attaches a follower (runtime `slicc-turn-probe/1`), which a live leader makes the hub answer with ICE servers;
+4. passes only if one of them is a `turn:` or `turns:` server with a username and credential, printing the ICE server URLs but never the credentials;
+5. closes the leader socket, even when a step fails. The hub has no call that deletes a tray, so the tray expires once its leader's reclaim window passes, as every tray the post-deploy tests make does.
+
 ## Cloudflare spend monitor
 
 [`spend.yml`](.github/workflows/spend.yml) is a daily tripwire for Cloudflare overspend on the whole account, moved from SLICC 6's `cloudflare-spend-monitor.yml` before that repository is archived. It runs at 06:30 UTC, once the UTC day has closed, and [`scripts/spend.mjs`](scripts/spend.mjs) does the rest:
