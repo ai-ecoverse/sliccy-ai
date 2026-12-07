@@ -788,3 +788,75 @@ test("the deploy script's tests never read this repository's own hub approvals",
     /slicc-tray-hub-staging: the staging deploy is off in hub\/deploy\.json/
   );
 });
+
+test('a pull request stages the approved hub, its merge deploys production once, and later releases and pull requests leave both alone', () => {
+  const fixture = setupHub({ staged: false, tagged: false });
+  const { repo, tag } = fixture;
+  const fresh = () => rmSync(join(repo, 'hub', 'vendor'), { recursive: true, force: true });
+
+  const staged = run(fixture, pullRequest);
+  assert.equal(staged.result.status, 0, `${staged.result.stdout}${staged.result.stderr}`);
+  assert.equal(hubDeploys(staged.calls, 'staging').length, 1);
+  assert.deepEqual(hubDeploys(staged.calls, ''), []);
+  const onStaging = staged.hub.staging.versions.at(-1);
+  assert.equal(onStaging.annotations['workers/tag'], tag);
+  assert.deepEqual(staged.hub.production.versions, [{ id: 'six-prod', annotations: {} }]);
+
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'merge', '-q', '--no-ff', 'pr', '-m', 'Merge pull request #1 from ai-ecoverse/pr');
+  git(repo, 'tag', 'v1.11.0');
+  fresh();
+  let at = staged.calls.length;
+  const shipped = run(fixture, release);
+  assert.equal(shipped.result.status, 0, `${shipped.result.stdout}${shipped.result.stderr}`);
+  const calls = shipped.calls.slice(at);
+  const own = calls.findIndex((args) => args[0] === 'deploy' && !args.includes('--config'));
+  const hub = calls.findIndex((args) => args[0] === 'deploy' && args.includes('--config'));
+  assert.ok(own >= 0 && hub > own, 'sliccy-ai deploys and passes its tests before the hub');
+  assert.deepEqual(hubDeploys(calls, 'staging'), []);
+  const [deploy, ...more] = hubDeploys(calls, '');
+  assert.deepEqual(more, []);
+  assert.equal(deploy[deploy.indexOf('--tag') + 1], tag);
+  assert.deepEqual(shipped.hub.production.deployments.at(-1).versions, [
+    { version_id: 'production-1', percentage: 100 },
+  ]);
+  assert.deepEqual(shipped.hub.staging.versions.at(-1), onStaging);
+  assert.match(
+    shipped.result.stdout,
+    /slicc-tray-hub: six-prod is live before this deploy; to roll back, wrangler rollback six-prod --name slicc-tray-hub/
+  );
+  assert.match(
+    shipped.result.stdout,
+    /Deployed v6\.999\.0 to slicc-tray-hub as version production-1/
+  );
+  assert.match(
+    shipped.result.stdout,
+    /slicc-tray-hub production-1 passed its checks on https:\/\/www\.sliccy\.ai/
+  );
+
+  fresh();
+  at = shipped.calls.length;
+  const again = run(fixture, release);
+  assert.equal(again.result.status, 0, again.result.stderr);
+  assert.deepEqual(hubDeploys(again.calls.slice(at), ''), []);
+  assert.match(again.result.stdout, /slicc-tray-hub already has a version tagged hub-/);
+
+  commit(repo, 'fix: something else');
+  git(repo, 'tag', 'v1.12.0');
+  fresh();
+  at = again.calls.length;
+  const next = run(fixture, { ...release, RELEASE_VERSION: '1.12.0' });
+  assert.equal(next.result.status, 0, next.result.stderr);
+  assert.deepEqual(hubCalls(next.calls.slice(at)), []);
+  assert.match(next.result.stdout, /this release doesn't change the production approval/);
+
+  git(repo, 'checkout', '-q', '-b', 'later');
+  commit(repo, 'chore: later');
+  at = next.calls.length;
+  const later = run(fixture, pullRequest);
+  assert.equal(later.result.status, 0, later.result.stderr);
+  assert.deepEqual(hubCalls(later.calls.slice(at)), []);
+  assert.match(later.result.stdout, /this pull request doesn't change the staging approval/);
+  assert.equal(later.hub.production.versions.length, 2);
+  assert.deepEqual(later.hub.staging.versions.at(-1), onStaging);
+});
