@@ -1,4 +1,8 @@
 {
-  "staging": null,
+  "staging": {
+    "release": "v6.262.6",
+    "digest": "7239b8ff7952547080ad206a518db52922693a692a573aaa354184eed911ac92",
+    "overrides": []
+  },
   "production": null
 }
