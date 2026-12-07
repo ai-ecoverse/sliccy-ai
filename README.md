@@ -519,19 +519,19 @@ They check:
 
 Without `SLICCY_AI_VERSION` they run against whatever is live.
 
-Both need the `SLICCY_AI_DEPLOY_TOKEN` secret, an account token with:
+Both need a Cloudflare account token with:
 - Workers Scripts Write on the account;
 - Workers Routes Write and Zone Read on `sliccy.ai` and on `sliccy.now`.
 
-`scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. `ci.yml` passes the pipeline no `CLOUDFLARE_API_TOKEN`: the repository secret of that name is the spend monitor's read-only analytics token, hence the separate name for the deploy token.
+The pipeline hands it to the deploy command as `SLICCY_AI_DEPLOY_TOKEN`, from the numbered secret `PIPELINE_DEPLOY_SECRET_1` (pull requests) or `PIPELINE_RELEASE_SECRET_1` (releases). `scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. `ci.yml` passes the pipeline no `CLOUDFLARE_API_TOKEN`: the repository secret of that name is the spend monitor's read-only analytics token, hence the separate name for the deploy token.
 
 That token can change every Worker on the account, SLICC v6's `slicc-tray-hub` included. So it is **not** a repository secret, which any pushed branch could read by changing the workflow. It's stored in two GitHub environments, and `ci.yml` hands it only to the two jobs that deploy (`deploy-secrets` and `release-secrets`):
 - **`production`:** the release job's. Its deployment branch policy allows `main` only, so a branch that names `production` in its workflow is refused before the job starts.
 - **`staging`:** the pipeline's `deploy` job's, on every pull request, with no approval step, so a pull request deploys as soon as it's pushed. Anyone who can push a branch here can use the token through the workflow; forks never get it.
 
 To set them up, a repository admin:
-1. creates `production` (deployment branches: selected, `main`) and adds `SLICCY_AI_DEPLOY_TOKEN` to it;
-2. creates `staging` (deployment branches: all; no required reviewers) and adds `SLICCY_AI_DEPLOY_TOKEN` to it;
+1. creates `production` (deployment branches: selected, `main`) and adds the token to it as `PIPELINE_RELEASE_SECRET_1`;
+2. creates `staging` (deployment branches: all; no required reviewers) and adds a token to it as `PIPELINE_DEPLOY_SECRET_1`;
 3. keeps the token out of the repository and organization secrets.
 
 ## Rules
