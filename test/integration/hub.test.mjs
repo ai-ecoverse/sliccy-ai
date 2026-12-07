@@ -63,7 +63,10 @@ test('vendor finds the bundle, the UI and the config in the release asset, pins 
   const { dir, out } = fresh();
   const vendored = hub(dir, ['vendor', 'v6.999.0', '--file', asset(out)]);
   ok(vendored);
-  assert.match(vendored.output, /it deployed slicc-tray-hub as six-prod; digest [0-9a-f]{64}/);
+  assert.match(
+    vendored.output,
+    /it deployed slicc-tray-hub as six-prod(, built with wrangler [\d.]+, not [\d.]+)?; digest [0-9a-f]{64}/
+  );
   const lock = json(join(dir, 'hub', 'vendor.json'));
   assert.equal(lock.release, 'v6.999.0');
   assert.match(lock.commit, /^[0-9a-f]{40}$/);
