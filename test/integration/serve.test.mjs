@@ -10,7 +10,7 @@ import { connect, publisher } from './publisher.mjs';
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
 const bridgeJs = readFileSync(
-  new URL('node_modules/@ai-ecoverse/cherry/dist/preview-bridge.js', root),
+  new URL('node_modules/@ai-ecoverse/slicc-serve-bridge/preview-bridge.js', root),
   'utf8'
 );
 
@@ -40,7 +40,7 @@ const worker = new Miniflare({
       name: 'sliccy-ai',
       modules: true,
       modulesRules: [
-        { type: 'Text', include: ['**/cherry/dist/preview-bridge.js'] },
+        { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
         { type: 'ESModule', include: ['**/*.js'] },
       ],
       scriptPath: fileURLToPath(new URL(config.main, root)),

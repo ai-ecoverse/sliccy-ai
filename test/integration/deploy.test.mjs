@@ -100,7 +100,9 @@ globalThis.fetch = async (url, init = {}) => {
   const calls = (seen.get(url) ?? 0) + 1;
   seen.set(url, calls);
   if (process.env.FAKE_EDGE_LOG) appendFileSync(process.env.FAKE_EDGE_LOG, url + ' ' + asked + '\\n');
-  const served = lag !== 'never' && calls > Number(lag) ? asked : 'stable';
+  const [from, count] = JSON.parse(process.env.FAKE_EDGE_STALE ?? '{}')[url] ?? [];
+  const stale = calls >= from && (count === null || calls < from + count);
+  const served = lag !== 'never' && calls > Number(lag) && !stale ? asked : 'stable';
   return new Response('ok', { headers: { 'x-sliccy-ai-version': served } });
 };
 `;
@@ -134,9 +136,14 @@ function setup({ tags, versions, inject = [], live = 'release-new' }) {
 }
 
 function run({ repo, wrangler, state, dir, cwd }, { mode = 'branch', ...extra } = {}) {
-  const { GITHUB_STEP_SUMMARY: _summary, GITHUB_EVENT_PATH: _event, ...rest } = env;
+  const {
+    GITHUB_STEP_SUMMARY: _summary,
+    GITHUB_EVENT_PATH: _event,
+    GITHUB_BASE_REF: _base,
+    ...rest
+  } = env;
   const result = spawnSync('node', [script, mode], {
-    cwd,
+    cwd: cwd ?? dir,
     encoding: 'utf8',
     env: {
       ...rest,
@@ -451,6 +458,81 @@ test('a release waits for the edge to serve it before its live tests', () => {
   assert.match(result.stdout, /The edge served deployed-2 on 5 hosts after/);
 });
 
+const liveHelper = new URL('live/live.mjs', import.meta.url).pathname;
+const client = 'https://seven.sliccy.ai/oauth/client.json';
+
+function checking(fixture) {
+  const check = join(fixture.dir, 'check.mjs');
+  writeFileSync(
+    check,
+    `import assert from 'node:assert/strict';
+import { get, version } from ${JSON.stringify(liveHelper)};
+const response = await get(${JSON.stringify(client)});
+assert.equal(response.headers.get('x-sliccy-ai-version'), version);
+`
+  );
+  return { SLICCY_AI_LIVE: `node ${check}`, SLICCY_AI_RETRY_MS: '1' };
+}
+
+test('a live request the stable version answers after the edge was ready is retried, reported, and then asserted against the branch version', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const log = join(fixture.dir, 'edge.log');
+  const { result, latest } = run(fixture, {
+    ...checking(fixture),
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, 2] }),
+    FAKE_EDGE_LOG: log,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /The edge served branch-2 on 5 hosts/);
+  for (const retry of [1, 2])
+    assert.match(
+      result.stdout,
+      new RegExp(
+        `::warning title=Live tests::GET ${client} was answered by version stable, not branch-2; retry ${retry} of 7\n`
+      )
+    );
+  assert.doesNotMatch(result.stdout, /retry 3 of/);
+  const asked = readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => line.startsWith(client));
+  assert.deepEqual(asked, Array(3).fill(`${client} branch-2`));
+  assert.deepEqual(latest.versions, [{ version_id: 'release-new', percentage: 100 }]);
+});
+
+test('a live request the stable version keeps answering fails the deploy after bounded retries, and the branch version is still taken out', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const { result, latest } = run(fixture, {
+    ...checking(fixture),
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, null] }),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /retry 7 of 7\n/);
+  assert.doesNotMatch(result.stdout, /retry 8 of/);
+  assert.match(
+    result.stderr,
+    new RegExp(`GET ${client} was answered by stable, never by branch-2, in 8 attempts`)
+  );
+  assert.match(result.stdout, /Took branch-2 back out of the deployment/);
+  assert.deepEqual(latest.versions, [{ version_id: 'release-new', percentage: 100 }]);
+});
+
+test('a release retries a live request the previous version answers, the same way', () => {
+  const fixture = setup({ tags: ['v1.10.0'], versions: released });
+  const { result } = run(fixture, {
+    ...checking(fixture),
+    mode: 'production',
+    RELEASE_VERSION: '1.11.0',
+    GITHUB_REF_NAME: 'main',
+    FAKE_EDGE_STALE: JSON.stringify({ [client]: [1, 1] }),
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    new RegExp(`GET ${client} was answered by version stable, not deployed-2; retry 1 of 7\n`)
+  );
+});
+
 const hubScript = new URL('../../scripts/hub.mjs', import.meta.url).pathname;
 const six = source(['v6.999.0']);
 after(() => rmSync(six, { recursive: true, force: true }));
@@ -693,4 +775,88 @@ test('a shallow release checkout fails loudly and deploys no hub', () => {
   assert.equal(result.status, 1);
   assert.deepEqual(hubCalls(calls), []);
   assert.match(result.stdout, /this checkout is shallow.*needs fetch-depth: 0; nothing deployed/);
+});
+
+test("the deploy script's tests never read this repository's own hub approvals", () => {
+  const { result, calls } = run(setup({ tags: ['v1.9.0', 'v1.10.0'], versions: released }), {
+    GITHUB_BASE_REF: 'main',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(hubCalls(calls), []);
+  assert.match(
+    result.stdout,
+    /slicc-tray-hub-staging: the staging deploy is off in hub\/deploy\.json/
+  );
+});
+
+test('a pull request stages the approved hub, its merge deploys production once, and later releases and pull requests leave both alone', () => {
+  const fixture = setupHub({ staged: false, tagged: false });
+  const { repo, tag } = fixture;
+  const fresh = () => rmSync(join(repo, 'hub', 'vendor'), { recursive: true, force: true });
+
+  const staged = run(fixture, pullRequest);
+  assert.equal(staged.result.status, 0, `${staged.result.stdout}${staged.result.stderr}`);
+  assert.equal(hubDeploys(staged.calls, 'staging').length, 1);
+  assert.deepEqual(hubDeploys(staged.calls, ''), []);
+  const onStaging = staged.hub.staging.versions.at(-1);
+  assert.equal(onStaging.annotations['workers/tag'], tag);
+  assert.deepEqual(staged.hub.production.versions, [{ id: 'six-prod', annotations: {} }]);
+
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'merge', '-q', '--no-ff', 'pr', '-m', 'Merge pull request #1 from ai-ecoverse/pr');
+  git(repo, 'tag', 'v1.11.0');
+  fresh();
+  let at = staged.calls.length;
+  const shipped = run(fixture, release);
+  assert.equal(shipped.result.status, 0, `${shipped.result.stdout}${shipped.result.stderr}`);
+  const calls = shipped.calls.slice(at);
+  const own = calls.findIndex((args) => args[0] === 'deploy' && !args.includes('--config'));
+  const hub = calls.findIndex((args) => args[0] === 'deploy' && args.includes('--config'));
+  assert.ok(own >= 0 && hub > own, 'sliccy-ai deploys and passes its tests before the hub');
+  assert.deepEqual(hubDeploys(calls, 'staging'), []);
+  const [deploy, ...more] = hubDeploys(calls, '');
+  assert.deepEqual(more, []);
+  assert.equal(deploy[deploy.indexOf('--tag') + 1], tag);
+  assert.deepEqual(shipped.hub.production.deployments.at(-1).versions, [
+    { version_id: 'production-1', percentage: 100 },
+  ]);
+  assert.deepEqual(shipped.hub.staging.versions.at(-1), onStaging);
+  assert.match(
+    shipped.result.stdout,
+    /slicc-tray-hub: six-prod is live before this deploy; to roll back, wrangler rollback six-prod --name slicc-tray-hub/
+  );
+  assert.match(
+    shipped.result.stdout,
+    /Deployed v6\.999\.0 to slicc-tray-hub as version production-1/
+  );
+  assert.match(
+    shipped.result.stdout,
+    /slicc-tray-hub production-1 passed its checks on https:\/\/www\.sliccy\.ai/
+  );
+
+  fresh();
+  at = shipped.calls.length;
+  const again = run(fixture, release);
+  assert.equal(again.result.status, 0, again.result.stderr);
+  assert.deepEqual(hubDeploys(again.calls.slice(at), ''), []);
+  assert.match(again.result.stdout, /slicc-tray-hub already has a version tagged hub-/);
+
+  commit(repo, 'fix: something else');
+  git(repo, 'tag', 'v1.12.0');
+  fresh();
+  at = again.calls.length;
+  const next = run(fixture, { ...release, RELEASE_VERSION: '1.12.0' });
+  assert.equal(next.result.status, 0, next.result.stderr);
+  assert.deepEqual(hubCalls(next.calls.slice(at)), []);
+  assert.match(next.result.stdout, /this release doesn't change the production approval/);
+
+  git(repo, 'checkout', '-q', '-b', 'later');
+  commit(repo, 'chore: later');
+  at = next.calls.length;
+  const later = run(fixture, pullRequest);
+  assert.equal(later.result.status, 0, later.result.stderr);
+  assert.deepEqual(hubCalls(later.calls.slice(at)), []);
+  assert.match(later.result.stdout, /this pull request doesn't change the staging approval/);
+  assert.equal(later.hub.production.versions.length, 2);
+  assert.deepEqual(later.hub.staging.versions.at(-1), onStaging);
 });

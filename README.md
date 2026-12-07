@@ -315,7 +315,7 @@ A snapshot is minted with `ttlMs`, then filled and finalized by its publisher, w
 ### The bridge on sliccy.now
 
 A bridged live preview (`bridge: true`) makes each visitor's tab drivable by the publisher, as six's `serve --bridge` does, with the same bootstrap and visitor protocol.
-- **The bootstrap** is `@ai-ecoverse/cherry`'s published `preview-bridge.js` (a pinned devDependency, bundled into this worker), served at `/__slicc/preview-bridge.js` with `cache-control: public, max-age=86400`. The hub inserts `<script src="/__slicc/preview-bridge.js" data-slicc-token="<previewToken>" data-slicc-ws="wss://<label>.sliccy.now/__slicc/bridge"></script>` right after `<head>` (else `<body>`, else at the end) of every 200 `text/html` answer without a `Content-Encoding`, drops its `Content-Length`, and adds `wss://<label>.sliccy.now` to the `connect-src` of the origin's CSP (or adds `connect-src 'self' wss://<label>.sliccy.now` if it has none).
+- **The bootstrap** is `@ai-ecoverse/slicc-serve-bridge`'s `preview-bridge.js` (a pinned devDependency, bundled into this worker), which slicc-serve publishes and took over unchanged from six's `@ai-ecoverse/cherry` 6.260.21, served at `/__slicc/preview-bridge.js` with `cache-control: public, max-age=86400`. The hub inserts `<script src="/__slicc/preview-bridge.js" data-slicc-token="<previewToken>" data-slicc-ws="wss://<label>.sliccy.now/__slicc/bridge"></script>` right after `<head>` (else `<body>`, else at the end) of every 200 `text/html` answer without a `Content-Encoding`, drops its `Content-Length`, and adds `wss://<label>.sliccy.now` to the `connect-src` of the origin's CSP (or adds `connect-src 'self' wss://<label>.sliccy.now` if it has none).
 - **The tab's socket** is `/__slicc/bridge` (WebSocket). At most `maxTabs` tabs at once per preview (another is 429 `BRIDGE_CAP`). The hub answers the tab's `ping` with `pong`, sends it `{ t: "welcome", connId }`, passes `cdp.req` to it and its `cdp.res` and `emit` frames on. A tab's frame is at most 1 MiB. `POST /__slicc/emit` (the bootstrap's beacon when its socket is down) takes one `{ t: "emit", name, detail }` of at most 16 KiB and answers 204.
 - **On the publisher's socket:**
   - hub → publisher: `bridge.connected { previewToken, connId, origin, userAgent, connectedAt, replay? }`, `bridge.disconnected { previewToken, connId, reason? }`, `bridge.emit { previewToken, connId, name, detail, at }` (`connId` is `null` for a beacon), and `bridge.cdp.response { connId, id, result?, error? }`;
@@ -451,6 +451,13 @@ SLICC 6's own Worker, `slicc-tray-hub`, keeps serving `www.sliccy.ai/*` and `sli
 
 **Putting a slicc release live:** `npm run hub -- stage <tag>` on a branch, then a pull request; its deploy job stages it and checks it. Then `npm run hub -- approve production` in a `fix(hub):` pull request, merged with the production OK; its release deploys it.
 
+**Checking TURN by hand:** `npm run probe:turn -- staging|production|<origin>` ([`scripts/turn-probe.mjs`](scripts/turn-probe.mjs)) proves the hub still holds working TURN credentials, a secret no deploy check touches. Nothing runs it automatically: not the pipeline, and not the deploy gate. It:
+1. reads `/status`, and names the version that answered;
+2. creates a tray, attaches as its leader and opens the leader socket, waiting for `leader.connected`;
+3. attaches a follower (runtime `slicc-turn-probe/1`), which a live leader makes the hub answer with ICE servers;
+4. passes only if one of them is a `turn:` or `turns:` server with a username and credential, printing the ICE server URLs but never the credentials;
+5. closes the leader socket, even when a step fails. The hub has no call that deletes a tray, so the tray expires once its leader's reclaim window passes, as every tray the post-deploy tests make does.
+
 ## Cloudflare spend monitor
 
 [`spend.yml`](.github/workflows/spend.yml) is a daily tripwire for Cloudflare overspend on the whole account, moved from SLICC 6's `cloudflare-spend-monitor.yml` before that repository is archived. It runs at 06:30 UTC, once the UTC day has closed, and [`scripts/spend.mjs`](scripts/spend.mjs) does the rest:
@@ -512,7 +519,11 @@ CI is one caller workflow, [`ci.yml`](.github/workflows/ci.yml), that runs [slic
   - a pull request from a fork gets no token, so it skips the deploy with a notice; one from this repository without the token fails.
   - a pull request that adds a Durable Object migration can't be uploaded as a version (`wrangler versions upload` refuses a pending migration), so it skips the deploy with a notice, and its tests and reviews run as usual; the release applies the migration with `wrangler deploy` and runs the post-deploy tests then. Any other upload error still fails the job.
 
-The post-deploy tests in [`test/integration/live/`](test/integration/live/) (`npm run test:live`) send `Cloudflare-Workers-Version-Overrides: sliccy-ai="<version>"` on every request to `*.sliccy.ai`, so they reach the version under test, and they wait until `x-sliccy-ai-version` names it. They check:
+The post-deploy tests in [`test/integration/live/`](test/integration/live/) (`npm run test:live`) send `Cloudflare-Workers-Version-Overrides: sliccy-ai="<version>"` on every request to `*.sliccy.ai`, so they reach the version under test, and they wait until `x-sliccy-ai-version` names it.
+
+The edge waits in the deploy don't make that hold for every later request. Cloudflare [ignores an override](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/#versions-in-the-deployment) at any location whose copy of the deployment doesn't include the version yet, routes the request by the split instead, and says a check from one place can't prove every location has it. So a request can still reach the stable version (a release's, the previous one) after the wait passed, and even right after the same host answered from the version under test three times in a row, as in PR #216's second attempt. Every request the tests make through `get` is therefore checked before any assertion: an answer whose `x-sliccy-ai-version` names another version is sent again, up to 8 times in all, 1, 2, 4, 8 then 10 s apart (`SLICCY_AI_ATTEMPTS`, `SLICCY_AI_RETRY_MS`), and each retry is a `::warning::` in the log and the job summary. If every attempt gets another version, the request throws and its test fails, which fails the deploy. An answer without the header (six's, `slicc-tray-hub`'s) is returned as it is. A retried request has already reached the other version, so a `POST` may leave an extra tray or host behind there. WebSocket upgrades send the override too, but the 101 carries no `x-sliccy-ai-version`, so a socket isn't checked, and neither are the browser's subrequests in the boot test or the `curl | sh` one-liners.
+
+They check:
 - serving `seven`;
 - `cache-control: no-store` on `seven.sliccy.ai/` and `vault.sliccy.ai/`, and `no-cache` on `bios.js`;
 - 404 for an unknown host;
@@ -530,19 +541,19 @@ The post-deploy tests in [`test/integration/live/`](test/integration/live/) (`np
 
 Without `SLICCY_AI_VERSION` they run against whatever is live.
 
-Both need the `SLICCY_AI_DEPLOY_TOKEN` secret, an account token with:
+Both need a Cloudflare account token with:
 - Workers Scripts Write on the account;
 - Workers Routes Write and Zone Read on `sliccy.ai` and on `sliccy.now`.
 
-`scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. `ci.yml` passes the pipeline no `CLOUDFLARE_API_TOKEN`: the repository secret of that name is the spend monitor's read-only analytics token, hence the separate name for the deploy token.
+The pipeline hands it to the deploy command as `SLICCY_AI_DEPLOY_TOKEN`, from the numbered secret `PIPELINE_DEPLOY_SECRET_1` (pull requests) or `PIPELINE_RELEASE_SECRET_1` (releases). `scripts/deploy.mjs` hands it to wrangler as `CLOUDFLARE_API_TOKEN`, and runs the post-deploy tests without it. `ci.yml` passes the pipeline no `CLOUDFLARE_API_TOKEN`: the repository secret of that name is the spend monitor's read-only analytics token, hence the separate name for the deploy token.
 
 That token can change every Worker on the account, SLICC v6's `slicc-tray-hub` included. So it is **not** a repository secret, which any pushed branch could read by changing the workflow. It's stored in two GitHub environments, and `ci.yml` hands it only to the two jobs that deploy (`deploy-secrets` and `release-secrets`):
 - **`production`:** the release job's. Its deployment branch policy allows `main` only, so a branch that names `production` in its workflow is refused before the job starts.
 - **`staging`:** the pipeline's `deploy` job's, on every pull request, with no approval step, so a pull request deploys as soon as it's pushed. Anyone who can push a branch here can use the token through the workflow; forks never get it.
 
 To set them up, a repository admin:
-1. creates `production` (deployment branches: selected, `main`) and adds `SLICCY_AI_DEPLOY_TOKEN` to it;
-2. creates `staging` (deployment branches: all; no required reviewers) and adds `SLICCY_AI_DEPLOY_TOKEN` to it;
+1. creates `production` (deployment branches: selected, `main`) and adds the token to it as `PIPELINE_RELEASE_SECRET_1`;
+2. creates `staging` (deployment branches: all; no required reviewers) and adds a token to it as `PIPELINE_DEPLOY_SECRET_1`;
 3. keeps the token out of the repository and organization secrets.
 
 ## Rules

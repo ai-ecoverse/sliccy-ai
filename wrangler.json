@@ -25,7 +25,9 @@
     { "binding": "V6", "service": "slicc-tray-hub" },
     { "binding": "V6_PREVIEW", "service": "slicc-preview" }
   ],
-  "rules": [{ "type": "Text", "globs": ["**/cherry/dist/preview-bridge.js"], "fallthrough": true }],
+  "rules": [
+    { "type": "Text", "globs": ["**/slicc-serve-bridge/preview-bridge.js"], "fallthrough": true }
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "HOMES", "class_name": "NtfyHome" },

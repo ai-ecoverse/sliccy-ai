@@ -1,4 +1,4 @@
-import BRIDGE_JS from '../node_modules/@ai-ecoverse/cherry/dist/preview-bridge.js';
+import BRIDGE_JS from '../node_modules/@ai-ecoverse/slicc-serve-bridge/preview-bridge.js';
 import {
   bodiless,
   frame,
