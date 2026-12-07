@@ -1,8 +1,12 @@
 {
   "staging": {
-    "release": "v6.262.6",
-    "digest": "7239b8ff7952547080ad206a518db52922693a692a573aaa354184eed911ac92",
+    "release": "v6.264.0",
+    "digest": "f5febc1e47ac0dd3570f67fe2acd1d80a0638ec79acec9f8e36b1eb840efed11",
     "overrides": []
   },
-  "production": null
+  "production": {
+    "release": "v6.264.0",
+    "digest": "f5febc1e47ac0dd3570f67fe2acd1d80a0638ec79acec9f8e36b1eb840efed11",
+    "overrides": []
+  }
 }

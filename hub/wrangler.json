@@ -63,8 +63,9 @@
         "compact-on-idle": "on",
         "memory-v2": "off",
         "live-model-catalog": "on",
-        "seven-default": "off",
-        "seven-required": "off"
+        "seven-default": "on",
+        "seven-required": "on",
+        "sliccstart-auto-install-sliccy": "on"
       },
       "floats": {
         "standalone": {},
@@ -157,7 +158,8 @@
             "memory-v2": "off",
             "live-model-catalog": "on",
             "seven-default": "on",
-            "seven-required": "on"
+            "seven-required": "on",
+            "sliccstart-auto-install-sliccy": "on"
           },
           "floats": {
             "standalone": {},
