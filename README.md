@@ -155,7 +155,7 @@ The bucket's lifecycle rule `branch-releases` expires everything under `branches
 
 ## Stable Sliccy Mac download
 
-`https://www.sliccy.ai/download/sliccy.dmg` is the version-independent download URL for the native [Sliccy Mac app](https://github.com/ai-ecoverse/sliccy-app/releases/latest). Sliccy requires Apple silicon and macOS 26.0 or newer. This is a separate release line from Sliccstart; the legacy `/download/slicc.dmg` and other platform downloads remain with V6.
+`https://www.sliccy.ai/download/sliccy.dmg` is the version-independent download URL for the native [Sliccy Mac app](https://github.com/ai-ecoverse/sliccy-app/releases/latest). Sliccy requires Apple silicon and macOS 26.0 or newer. This is a separate release line from Sliccstart. Sliccstart's legacy `/download/slicc.dmg` now redirects here (see [Six's moved downloads](#sixs-moved-downloads)); the other platform downloads remain with V6.
 
 - **Routing:** `www.sliccy.ai/download/sliccy.dmg*` takes precedence over tray-hub's `www.sliccy.ai/*`. The trailing wildcard catches query strings, as with `/7*`; the handler matches only the exact pathname and ignores query parameters. Lookalike paths still proxy unchanged to V6. Other hosts do not gain a download route. Installing this Cloudflare route requires the normal production rollout; uploading a PR preview version does not install routes.
 - **Discovery:** [`src/download.js`](src/download.js) fetches the public GitHub latest-release API for `ai-ecoverse/sliccy-app`, accepting only a stable published `vMAJOR.MINOR.PATCH` release and exactly one uploaded, nonempty `Sliccy-MAJOR.MINOR.PATCH.dmg`. Both the release page and asset URL must exactly match this repository, tag and filename. The endpoint returns **302** to that validated versioned asset for GET and HEAD, with an empty body; it never proxies the DMG bytes. It does not invent a `/latest/download/Sliccy.dmg` asset or accept a redirect target from the request.
@@ -163,11 +163,26 @@ The bucket's lifecycle rule `branch-releases` expires everything under `branches
 - **Failures:** missing/invalid assets, API limits, network errors and timeouts answer **503**, `Retry-After: 60` and `Cache-Control: no-store`; an expired successful lookup is not served on failure. GET includes the stable GitHub release landing in its message; HEAD has no body. Every answer includes that landing as a `Link: rel="alternate"`. Other methods answer **405** with `Allow: GET, HEAD` without discovery. All responses have the existing unframed policy and `Referrer-Policy: no-referrer`.
 - **Release information and updates:** use [the latest release landing](https://github.com/ai-ecoverse/sliccy-app/releases/latest) for release notes and installation requirements. No extra info route is needed. Sparkle's existing stable [appcast.xml](https://github.com/ai-ecoverse/sliccy-app/releases/latest/download/appcast.xml) is unchanged.
 
+### Six's moved downloads
+
+Three of six's paths on `www.sliccy.ai` point at SLICC 7 now, the legacy `/download/slicc.dmg` among them:
+
+| path | 302 to |
+|---|---|
+| `/download/slicc.dmg` (Sliccstart) | `https://www.sliccy.ai/download/sliccy.dmg` (Sliccy) |
+| `/install-cli` | `https://get.sliccy.ai/slicc` |
+| `/install-cli.ps1` | `https://get.sliccy.ai/slicc.ps1` |
+
+- **Routes:** `www.sliccy.ai/download/slicc.dmg*` and `www.sliccy.ai/install-cli*`, more specific than tray-hub's `www.sliccy.ai/*`; the trailing wildcard catches query strings, which the redirect drops.
+- **Answers:** GET and HEAD only, with no body, `cache-control: no-store`, `Referrer-Policy: no-referrer` and the unframed policy. A Mac that can't run Sliccy (Intel, or macOS older than 26) gets a DMG it can't open; that's intended.
+- **Six's still:** every other method on those paths, every lookalike (`/install-cli.sh`, `/install-cli/`, `/download/slicc.dmg/x`) and `/download/slicc-cli/*` go to `slicc-tray-hub` through `V6` unchanged. The bare `sliccy.ai/install-cli` isn't routed here at all, so six answers it as before.
+- **Rolling back:** the quickest way is `wrangler rollback <the version before> --name sliccy-ai`. An earlier version sends these paths to six through `V6`, even though the routes stay. Deleting the two routes in Cloudflare gives them straight back to `slicc-tray-hub`, but the next release adds them again. A revert, released, removes the code and the routes.
+
 ## Seven on www.sliccy.ai
 
 Seven shares `www.sliccy.ai` with SLICC 6 while six's users upgrade in place (ai-ecoverse/slicc-bios#648). The BIOS is `/7/` and its UI `/os/`; outside those and the client document, only the Sliccy DMG download described above is handled here. Other paths stay six's.
 
-- **Routes:** `www.sliccy.ai/7*`, `www.sliccy.ai/os/*` and `www.sliccy.ai/oauth/client.json` in `wrangler.json`, more specific than tray-hub's `www.sliccy.ai/*`. The `*` after `7` is what catches `/7?<query>`, which a bare `www.sliccy.ai/7` route doesn't match. A www request that reaches this worker on another path (`/70`, say) goes to six through `V6`, unchanged.
+- **Routes:** `www.sliccy.ai/7*`, `www.sliccy.ai/os/*` and `www.sliccy.ai/oauth/client.json` in `wrangler.json`, more specific than tray-hub's `www.sliccy.ai/*` (and the download routes above). The `*` after `7` is what catches `/7?<query>`, which a bare `www.sliccy.ai/7` route doesn't match. A www request that reaches this worker on another path (`/70`, say) goes to six through `V6`, unchanged.
 - **`/7`** answers 301 to `/7/`, keeping the query.
 - **`/7/<path>`** is R2's `seven/<path>`, exactly as `seven.sliccy.ai` serves it: `index.html` for directories, the ETag with 304 and 412, `no-store` on HTML documents, and `frame-ancestors 'self'` with `X-Frame-Options` on every answer, as are `/7`'s 301 and `/os/`'s 302 and 404. `/7/sw.js` also gets `Service-Worker-Allowed: /`, so the BIOS registers its service worker at scope `/` and the UI is `/os/`. After the upgrade, seven's service worker answers `/` too.
 - **The tray hub under `/7`:** `POST /7/tray`, `/7/controller/<token>` (WebSocket included), `/7/join/<token>`, `POST /7/api/tray/<trayId>/supersede` and the guest-seat routes are the tray routes above without the `/7`: cookies dropped both ways, a 3xx answered as 200 with `x-tray-status` and `x-tray-location`, and the same frame headers. Seven could reach the hub on www directly, but then it would send www's cookies and couldn't read the hub's redirects.
@@ -183,7 +198,7 @@ A `*.sliccy.ai` label is either a seven deployment (`seven`, or a published slic
 
 | Label | What it is |
 |---|---|
-| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths on www reach this worker |
+| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths, the Sliccy DMG and six's moved downloads on www reach this worker |
 | `vault` | slicc-vault's production release |
 | `vault-preview` | slicc-vault's `main` release, as the preview vault for seven's previews |
 | `vault-<label>` | slicc-vault's branch previews (the prefix `vault-`) |

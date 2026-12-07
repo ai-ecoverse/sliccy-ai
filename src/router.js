@@ -167,6 +167,20 @@ async function tray(url, request, env) {
   return bounded(response);
 }
 
+const MOVED = new Map([
+  ['/download/slicc.dmg', `${WWW}${DOWNLOAD_PATH}`],
+  ['/install-cli', 'https://get.sliccy.ai/slicc'],
+  ['/install-cli.ps1', 'https://get.sliccy.ai/slicc.ps1'],
+]);
+
+const moved = (location) =>
+  unframed(
+    new Response(null, {
+      status: 302,
+      headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' },
+    })
+  );
+
 const navigation = (headers) =>
   headers.get('sec-fetch-mode') === 'navigate' || headers.get('sec-fetch-dest') === 'document';
 
@@ -177,6 +191,7 @@ async function six(request, env) {
 
 async function www(request, env, url) {
   if (url.pathname === DOWNLOAD_PATH) return unframed(await download(request));
+  if (MOVED.has(url.pathname) && readable(request)) return moved(MOVED.get(url.pathname));
   if (url.pathname === CLIENT_PATH) return client(request, WWW);
   const bios = url.pathname.startsWith(`${BIOS_ON_WWW}/`);
   if (!bios && url.pathname !== BIOS_ON_WWW && !url.pathname.startsWith('/os/'))
