@@ -87,6 +87,22 @@ test('serves seven at www.sliccy.ai/7/ next to six', { skip: onlyMain }, async (
   assert.equal((await six.json()).service, 'slicc-tray-hub');
 });
 
+test('sends www.sliccy.ai/ to the BIOS at /7/, and leaves its query and the apex to six', {
+  skip: onlyMain,
+}, async () => {
+  const root = await get('https://www.sliccy.ai/', { redirect: 'manual' });
+  assert.equal(root.status, 302);
+  assert.equal(root.headers.get('location'), '/7/');
+  assert.equal(root.headers.get('x-frame-options'), 'SAMEORIGIN');
+  if (version) assert.equal(root.headers.get('x-sliccy-ai-version'), version);
+  const query = await get('https://www.sliccy.ai/?from=six', { redirect: 'manual' });
+  assert.equal(query.status, 200);
+  assert.equal(query.headers.get('x-sliccy-ai-version'), null);
+  const apex = await get('https://sliccy.ai/', { redirect: 'manual' });
+  assert.equal(apex.status, 301);
+  assert.equal(apex.headers.get('x-sliccy-ai-version'), null);
+});
+
 test("redirects six's moved downloads on www.sliccy.ai, and leaves the apex to six", {
   skip: onlyMain,
 }, async () => {
