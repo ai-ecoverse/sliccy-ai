@@ -184,6 +184,15 @@ const moved = (location) =>
 const navigation = (headers) =>
   headers.get('sec-fetch-mode') === 'navigate' || headers.get('sec-fetch-dest') === 'document';
 
+const toBios = () =>
+  framed(
+    new Response(null, {
+      status: 302,
+      headers: { location: `${BIOS_ON_WWW}/`, 'cache-control': 'no-store' },
+    }),
+    SELF_FRAMED
+  );
+
 async function six(request, env) {
   const upstream = await env.V6.fetch(request);
   return upstream.webSocket ? upstream : new Response(upstream.body, upstream);
@@ -193,6 +202,7 @@ async function www(request, env, url) {
   if (url.pathname === DOWNLOAD_PATH) return unframed(await download(request));
   if (MOVED.has(url.pathname) && readable(request)) return moved(MOVED.get(url.pathname));
   if (url.pathname === CLIENT_PATH) return client(request, WWW);
+  if (url.pathname === '/' && !url.search && readable(request)) return toBios();
   const bios = url.pathname.startsWith(`${BIOS_ON_WWW}/`);
   if (!bios && url.pathname !== BIOS_ON_WWW && !url.pathname.startsWith('/os/'))
     return six(request, env);

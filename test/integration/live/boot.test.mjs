@@ -33,7 +33,7 @@ test('boots seven.sliccy.ai into bash in the terminal', async () => {
 
 const routed = !env.GITHUB_REF_NAME || env.GITHUB_REF_NAME === 'main';
 
-test('boots www.sliccy.ai/7/ into bash, with the UI at /os/', {
+test('boots www.sliccy.ai/ through the BIOS at /7/ into bash, with the UI at /os/', {
   skip: routed ? false : 'the www.sliccy.ai routes reach a version only once main deploys them',
 }, async () => {
   await deployed('https://www.sliccy.ai/7/');
@@ -42,7 +42,9 @@ test('boots www.sliccy.ai/7/ into bash, with the UI at /os/', {
     route.continue({ headers: { ...route.request().headers(), ...override } })
   );
   const page = await context.newPage();
-  await page.goto('https://www.sliccy.ai/7/');
+  const first = page.waitForResponse('https://www.sliccy.ai/7/');
+  await page.goto('https://www.sliccy.ai/');
+  assert.equal((await first).status(), 200);
   const grid = page.locator('slicc-terminal .term-grid');
   await grid.filter({ hasText: prompt }).waitFor({ timeout: 120000 });
   assert.equal(await page.evaluate(() => location.pathname), '/os/');

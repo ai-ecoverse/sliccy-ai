@@ -76,6 +76,7 @@ test('seven on www.sliccy.ai sends frame headers on every answer it makes, and s
   assert.deepEqual(await frames('https://www.sliccy.ai/7/does-not-exist'), self(404));
   assert.deepEqual(await frames('https://www.sliccy.ai/7/bios.js'), self(200));
   assert.deepEqual(await frames('https://www.sliccy.ai/7'), self(301));
+  assert.deepEqual(await frames('https://www.sliccy.ai/'), self(302));
   assert.deepEqual(await frames('https://www.sliccy.ai/os/'), self(404));
   assert.deepEqual(
     await frames('https://www.sliccy.ai/os/', { headers: { 'sec-fetch-dest': 'document' } }),

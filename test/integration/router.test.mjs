@@ -233,7 +233,7 @@ test('www.sliccy.ai/7 goes to /7/, and /os/ goes through the BIOS while no servi
 test('everything else on www.sliccy.ai stays six’s, and /7/ never publishes or takes writes', async () => {
   upstream.length = 0;
   for (const path of [
-    '/',
+    '/?from=six',
     '/join/abc',
     '/auth/callback?nonce=n',
     '/fonts/AdobeClean-Regular.otf',
@@ -245,7 +245,7 @@ test('everything else on www.sliccy.ai stays six’s, and /7/ never publishes or
     assert.equal(response.status, 200, path);
   }
   assert.deepEqual(upstream, [
-    'GET https://www.sliccy.ai/',
+    'GET https://www.sliccy.ai/?from=six',
     'GET https://www.sliccy.ai/join/abc',
     'GET https://www.sliccy.ai/auth/callback?nonce=n',
     'GET https://www.sliccy.ai/fonts/AdobeClean-Regular.otf',

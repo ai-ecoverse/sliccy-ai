@@ -7,7 +7,7 @@ The Cloudflare Worker behind `*.sliccy.ai`. It serves the new SLICC from the R2 
 
 Each host is its own origin, so a branch gets its own OPFS and service worker and can't disturb `seven`.
 
-<https://www.sliccy.ai/7/> serves the same `main` release next to SLICC 6, the first step of the in-place upgrade from six (ai-ecoverse/slicc-bios#648, see [Seven on www.sliccy.ai](#seven-on-wwwsliccyai)).
+<https://www.sliccy.ai/7/> serves the same `main` release next to SLICC 6, the first step of the in-place upgrade from six (ai-ecoverse/slicc-bios#648, see [Seven on www.sliccy.ai](#seven-on-wwwsliccyai)), and <https://www.sliccy.ai/> takes you there.
 
 ## How it works
 
@@ -147,7 +147,7 @@ The request goes to `https://www.sliccy.ai/<path>`, so the join and controller U
 - **Which origins:** `https://seven.sliccy.ai`, `https://www.sliccy.ai` (the agent runs from `/opt/agent/` under the service worker's scope `/`, so its redirect is `/oauth/mcp-callback`, which that service worker answers), `https://www.sliccy.ai/7` (`/7/oauth/client.json`, redirecting to `/7/oauth/mcp-callback`), and each published slicc-bios branch, whose `branches/<label>.json` manifest exists. It wins over R2, so a file a branch publishes at that path is never served; publishing it is still allowed, as it's harmless. An unpublished label, a service host and every other www path answer as they did.
 - **How it's served:** as mcpcat's, with `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Methods other than GET and HEAD get 405.
 
-`www.sliccy.ai/*` and `sliccy.ai/*` have more specific routes to `slicc-tray-hub` (SLICC v6), and `*.` doesn't match the bare domain. Seven's paths on www (`/7`, `/7/*`, `/os/*` and `/oauth/client.json`) and the Sliccy DMG download have routes of their own here, more specific still (see below). A proxied wildcard record `AAAA *.sliccy.ai 100::` makes every other subdomain resolve.
+`www.sliccy.ai/*` and `sliccy.ai/*` have more specific routes to `slicc-tray-hub` (SLICC v6), and `*.` doesn't match the bare domain. Seven's paths on www (`/`, `/7`, `/7/*`, `/os/*` and `/oauth/client.json`) and the Sliccy DMG download have routes of their own here, more specific still (see below). A proxied wildcard record `AAAA *.sliccy.ai 100::` makes every other subdomain resolve.
 
 The worker only reads. slicc-bios's `edge/publish.mjs` writes `main` to `seven/` and every other branch to `branches/<label>/`, each with a manifest next to it (`seven.json`, `branches/<label>.json`) that records the owning branch. Every answer this worker makes for `seven` and the branch previews, whatever its status or type (404s, 405s, 304s, 412s, publish errors, scripts), sends `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so no other site can frame seven. The tray routes add `frame-ancestors 'self'` as a policy of their own next to six's `Content-Security-Policy`, and `X-Frame-Options: SAMEORIGIN` unless six sent `DENY`; fonts, `ntfy` and `echo` send `frame-ancestors 'none'` and `X-Frame-Options: DENY`, vault hosts send their own `frame-ancestors` instead, and SLICC's client document sends `'none'`. Every answer this worker makes carries a framing policy, except six's own answers passed through on www and on `*.sliccy.now`, a live preview's answers (the origin's own headers stand), and WebSocket upgrades. The router never serves a manifest, because every key it builds has a `/` after the label.
 
@@ -180,17 +180,22 @@ Three of six's paths on `www.sliccy.ai` point at SLICC 7 now, the legacy `/downl
 
 ## Seven on www.sliccy.ai
 
-Seven shares `www.sliccy.ai` with SLICC 6 while six's users upgrade in place (ai-ecoverse/slicc-bios#648). The BIOS is `/7/` and its UI `/os/`; outside those and the client document, only the Sliccy DMG download described above is handled here. Other paths stay six's.
+Seven shares `www.sliccy.ai` with SLICC 6 while six's users upgrade in place (ai-ecoverse/slicc-bios#648). The BIOS is `/7/` and its UI `/os/`, and `/` leads to them; outside those and the client document, only the Sliccy DMG download described above is handled here. Other paths stay six's.
 
-- **Routes:** `www.sliccy.ai/7*`, `www.sliccy.ai/os/*` and `www.sliccy.ai/oauth/client.json` in `wrangler.json`, more specific than tray-hub's `www.sliccy.ai/*` (and the download routes above). The `*` after `7` is what catches `/7?<query>`, which a bare `www.sliccy.ai/7` route doesn't match. A www request that reaches this worker on another path (`/70`, say) goes to six through `V6`, unchanged.
+- **Routes:** `www.sliccy.ai/`, `www.sliccy.ai/7*`, `www.sliccy.ai/os/*` and `www.sliccy.ai/oauth/client.json` in `wrangler.json`, more specific than tray-hub's `www.sliccy.ai/*` (and the download routes above). The `*` after `7` is what catches `/7?<query>`, which a bare `www.sliccy.ai/7` route doesn't match. A www request that reaches this worker on another path (`/70`, say) goes to six through `V6`, unchanged.
+- **`/`** answers GET and HEAD with a 302 to `/7/`, `no-store`, so `https://www.sliccy.ai/` opens seven instead of six's 301 to `https://www.sliccy.com/` (`slicc-tray-hub`'s own redirect, in `packages/cloudflare-worker/src/index.ts` of ai-ecoverse/slicc, not a zone rule). The browser keeps the fragment, so `/#slicc-pair=…` reaches the BIOS whole.
+  - **Why a redirect:** the BIOS can't run at `/` on www. Its document loads `./bios.js`, `./sw/*`, `bios.css` and `manifest.json` relative to itself, which at `/` are six's paths, and `bios.js` registers the `sw.js` next to it, which would move the service worker off `/7/sw.js`. It also only runs six's upgrade when it isn't at the origin's root. Either way the BIOS goes on to `/os/` within a second, so the address bar ends at `/os/` whether `/` serves it or redirects. It's a 302, as `/os/`'s is, so browsers don't keep it once `/` can serve the BIOS itself.
+  - **Six still:** the route has no wildcard, and a route only matches a query string through one, so `/?<query>` (six's UI, as today) and every other path stay six's; so do other methods on `/`, sent to six through `V6` unchanged. The bare `sliccy.ai/` isn't routed here, so six still sends it to `https://www.sliccy.com/`.
+  - **In a browser seven already runs in,** seven's service worker answers `/` first: it sends a browser upgraded from six to `/os/` itself, and otherwise serves an `index.html` at the root of the browser's files, sandboxed, or, without one, goes to the network, which this route answers.
+  - **Rolling back:** `wrangler rollback <the version before> --name sliccy-ai`; an earlier version sends `/` to six through `V6`, which redirects it to `https://www.sliccy.com/` again, though the route stays. Deleting the route in Cloudflare does the same, until the next release adds it again.
 - **`/7`** answers 301 to `/7/`, keeping the query.
-- **`/7/<path>`** is R2's `seven/<path>`, exactly as `seven.sliccy.ai` serves it: `index.html` for directories, the ETag with 304 and 412, `no-store` on HTML documents, and `frame-ancestors 'self'` with `X-Frame-Options` on every answer, as are `/7`'s 301 and `/os/`'s 302 and 404. `/7/sw.js` also gets `Service-Worker-Allowed: /`, so the BIOS registers its service worker at scope `/` and the UI is `/os/`. After the upgrade, seven's service worker answers `/` too.
+- **`/7/<path>`** is R2's `seven/<path>`, exactly as `seven.sliccy.ai` serves it: `index.html` for directories, the ETag with 304 and 412, `no-store` on HTML documents, and `frame-ancestors 'self'` with `X-Frame-Options` on every answer, as are `/`'s 302, `/7`'s 301 and `/os/`'s 302 and 404. `/7/sw.js` also gets `Service-Worker-Allowed: /`, so the BIOS registers its service worker at scope `/` and the UI is `/os/`. After the upgrade, seven's service worker answers `/` too.
 - **The tray hub under `/7`:** `POST /7/tray`, `/7/controller/<token>` (WebSocket included), `/7/join/<token>`, `POST /7/api/tray/<trayId>/supersede` and the guest-seat routes are the tray routes above without the `/7`: cookies dropped both ways, a 3xx answered as 200 with `x-tray-status` and `x-tray-location`, and the same frame headers. Seven could reach the hub on www directly, but then it would send www's cookies and couldn't read the hub's redirects.
 - **`/os/*`** is answered from OPFS by seven's service worker. A navigation that reaches the network instead (`Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest: document`: a first visit, a cleared site, a hard reload) gets a 302 to `/7/`, so it goes through the BIOS; anything else there is a 404. Without this route, tray-hub's single-page fallback would answer `/os/` with six's `index.html`.
 - **Nothing is written on www:** `/7/` answers only GET and HEAD outside the tray routes, the serve hub's `/7/api/serve/*` (see [Previews on sliccy.now](#previews-on-sliccynow-the-serve-hub)) and the Support API's `/7/api/support/*` (see [Adobe Support](#adobe-support)), so `/7/api/publish/*` is a 404 (405 for writes).
 - **The vault:** production seven runs on www too, so the production vault lets it embed (see the vault above). In a browser that hasn't upgraded yet, six's `/preview/` service worker serves agent-written HTML unsandboxed on www, and that HTML could frame the production vault. The vault's storage there is partitioned under www, though, and stays empty until seven runs in that browser, and the upgrade unregisters six's `/preview/` before seven stores anything (ai-ecoverse/slicc#4051).
 - **Fonts** on www stay tray-hub's own `/fonts/*`, same-origin for seven there.
-- **Later:** when `www.sliccy.ai/` serves the BIOS, `/7/` keeps working, because bookmarks and the service worker's script URL `/7/sw.js` must not move.
+- **Later:** when `www.sliccy.ai/` serves the BIOS itself, rather than its redirect to `/7/`, `/7/` keeps working, because bookmarks and the service worker's script URL `/7/sw.js` must not move.
 
 ## Service hosts
 
@@ -198,7 +203,7 @@ A `*.sliccy.ai` label is either a seven deployment (`seven`, or a published slic
 
 | Label | What it is |
 |---|---|
-| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/7`, `/os/` and `/oauth/client.json` paths, the Sliccy DMG and six's moved downloads on www reach this worker |
+| `www`, and the bare `sliccy.ai` | SLICC v6 and the tray hub (`slicc-tray-hub`, deployable from [`hub/`](#slicc-tray-hub-from-this-repository)); only seven's `/` (without a query), `/7`, `/os/` and `/oauth/client.json` paths, the Sliccy DMG and six's moved downloads on www reach this worker |
 | `vault` | slicc-vault's production release |
 | `vault-preview` | slicc-vault's `main` release, as the preview vault for seven's previews |
 | `vault-<label>` | slicc-vault's branch previews (the prefix `vault-`) |
@@ -537,7 +542,7 @@ They check:
 - that `ntfy.sliccy.ai` answers its health probe and refuses a topic without a token;
 - after a release only, that a tray created through `seven.sliccy.ai` claims an ntfy home with its controller token (and a forged token is refused), and a signed GitHub webhook over 48 KiB reaches a subscriber as a verified message with an attachment. A branch version at 0% can't run this one: each Durable Object runs the version the deployment split assigns it, whatever the override header says, so every home still runs the stable version;
 - that Chromium boots <https://seven.sliccy.ai/> into `bash` in the terminal, cross-origin isolated;
-- after a release only, that `www.sliccy.ai/7/` serves the BIOS with `Service-Worker-Allowed` on `sw.js`, `/7` (with its query) and an `/os/` navigation go to `/7/`, `/status` is still six's, and Chromium boots `www.sliccy.ai/7/` into `bash` with the UI at `/os/`. A branch version can't run these: `wrangler versions upload` doesn't change routes, so www's paths reach the stable version until a release deploys.
+- after a release only, that `www.sliccy.ai/7/` serves the BIOS with `Service-Worker-Allowed` on `sw.js`, `/`, `/7` (with its query) and an `/os/` navigation go to `/7/`, `/?<query>`, `/status` and the apex are still six's, and Chromium boots `www.sliccy.ai/` through `/7/` into `bash` with the UI at `/os/`. A branch version can't run these: `wrangler versions upload` doesn't change routes, so www's paths reach the stable version until a release deploys.
 
 Without `SLICCY_AI_VERSION` they run against whatever is live.
 
