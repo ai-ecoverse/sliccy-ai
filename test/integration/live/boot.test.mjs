@@ -10,6 +10,14 @@ const prompt = /slicc:[^\s]*[$#] /;
 const browser = await chromium.launch();
 after(() => browser.close());
 
+async function bash(page) {
+  const name = /bash \d+/;
+  const label = page.getByRole('tab', { name }).first().getByText(name);
+  await label.waitFor({ timeout: 120000 });
+  await label.click();
+  await page.getByRole('tab', { name, selected: true }).first().waitFor({ timeout: 30000 });
+}
+
 test('boots seven.sliccy.ai into bash in the terminal', async () => {
   await deployed('https://seven.sliccy.ai/');
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
@@ -18,6 +26,7 @@ test('boots seven.sliccy.ai into bash in the terminal', async () => {
   );
   const page = await context.newPage();
   await page.goto('https://seven.sliccy.ai/');
+  await bash(page);
   const grid = page.locator('slicc-terminal .term-grid');
   await grid.filter({ hasText: prompt }).waitFor({ timeout: 120000 });
   assert.equal(await page.evaluate(() => location.pathname), '/os/');
@@ -45,6 +54,7 @@ test('boots www.sliccy.ai/ through the BIOS at /7/ into bash, with the UI at /os
   const first = page.waitForResponse('https://www.sliccy.ai/7/');
   await page.goto('https://www.sliccy.ai/');
   assert.equal((await first).status(), 200);
+  await bash(page);
   const grid = page.locator('slicc-terminal .term-grid');
   await grid.filter({ hasText: prompt }).waitFor({ timeout: 120000 });
   assert.equal(await page.evaluate(() => location.pathname), '/os/');
