@@ -32,7 +32,7 @@
     "monocart-coverage-reports": "3.3.1",
     "playwright-core": "1.66.0",
     "semantic-release": "26.0.2",
-    "wrangler": "4.172.1",
+    "wrangler": "4.173.1",
     "ws": "8.23.2"
   }
 }
