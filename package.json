@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@ai-ecoverse/slicc-serve-bridge": "1.5.4",
-    "@ai-ecoverse/slicc-shared-web": "3.14.1",
+    "@ai-ecoverse/slicc-shared-web": "3.16.1",
     "@biomejs/biome": "2.6.10",
     "lefthook": "2.3.2",
     "miniflare": "4.20260730.0",
