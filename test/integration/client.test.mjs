@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
+import { manifest } from './worker.mjs';
 
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
@@ -10,21 +10,27 @@ const [{ binding }] = config.r2_buckets;
 
 const upstream = [];
 const worker = new Miniflare({
-  modules: true,
-  modulesRules: [
-    { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-    { type: 'ESModule', include: ['**/*.js'] },
-  ],
-  scriptPath: fileURLToPath(new URL(config.main, root)),
-  compatibilityDate: config.compatibility_date,
-  r2Buckets: [binding],
-  bindings: { [config.version_metadata.binding]: { id: 'local' } },
-  serviceBindings: {
-    [config.services[0].binding]: (request) => {
-      upstream.push(request.url);
-      return new Response('six', { headers: { 'content-type': 'text/html' } });
+  enableDevRegistry: false,
+  workers: [
+    {
+      config: {
+        name: config.name,
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest(config.main),
+        env: {
+          [binding]: { type: 'r2' },
+          [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+          [config.services[0].binding]: {
+            type: 'fetcher',
+            handler: (request) => {
+              upstream.push(request.url);
+              return new Response('six', { headers: { 'content-type': 'text/html' } });
+            },
+          },
+        },
+      },
     },
-  },
+  ],
 });
 after(() => worker.dispose());
 

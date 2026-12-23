@@ -3,8 +3,8 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
+import { manifest } from './worker.mjs';
 
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
@@ -22,34 +22,44 @@ const hub = `export class ${trays.class_name} {
 }
 export default { fetch: () => new Response('hub') };`;
 
-const limits = Object.fromEntries(config.ratelimits.map(({ name, ...rest }) => [name, rest]));
+const limits = Object.fromEntries(
+  config.ratelimits.map(({ name, namespace_id, simple }) => [
+    name,
+    { type: 'rate-limit', namespace: namespace_id, simple },
+  ])
+);
 const start = (ratelimits) =>
   new Miniflare({
+    enableDevRegistry: false,
     workers: [
       {
-        name: 'sliccy-ai',
-        modules: true,
-        modulesRules: [
-          { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-          { type: 'ESModule', include: ['**/*.js'] },
-        ],
-        scriptPath: fileURLToPath(new URL(config.main, root)),
-        compatibilityDate: config.compatibility_date,
-        r2Buckets: [config.r2_buckets[0].binding],
-        bindings: { [config.version_metadata.binding]: { id: 'local' } },
-        serviceBindings: { [config.services[0].binding]: 'hub' },
-        durableObjects: {
-          [homes.name]: { className: homes.class_name, useSQLite: true },
-          [trays.name]: { className: trays.class_name, scriptName: 'hub' },
+        config: {
+          name: 'sliccy-ai',
+          compatibilityDate: config.compatibility_date,
+          manifest: manifest(config.main),
+          env: {
+            [config.r2_buckets[0].binding]: { type: 'r2' },
+            [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+            [config.services[0].binding]: { type: 'worker', worker: 'hub' },
+            [homes.name]: {
+              type: 'durable-object',
+              worker: 'sliccy-ai',
+              exportName: homes.class_name,
+            },
+            [trays.name]: { type: 'durable-object', worker: 'hub', exportName: trays.class_name },
+            ...ratelimits,
+          },
+          exports: { [homes.class_name]: { type: 'durable-object', storage: 'sqlite' } },
         },
-        ratelimits,
       },
       {
-        name: 'hub',
-        modules: true,
-        script: hub,
-        compatibilityDate: config.compatibility_date,
-        durableObjects: { TRAYS: trays.class_name },
+        config: {
+          name: 'hub',
+          compatibilityDate: config.compatibility_date,
+          manifest: manifest('hub.js', hub),
+          env: { TRAYS: { type: 'durable-object', worker: 'hub', exportName: trays.class_name } },
+          exports: { [trays.class_name]: { type: 'durable-object', storage: 'legacy-kv' } },
+        },
       },
     ],
   });

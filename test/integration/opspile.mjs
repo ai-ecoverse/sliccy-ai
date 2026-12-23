@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { after } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
+import { manifest } from './worker.mjs';
 
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
@@ -25,39 +25,52 @@ export function opspile(extra = {}) {
   const six = [];
   const state = { answer: () => new Response('unexpected', { status: 500 }) };
   const worker = new Miniflare({
-    modules: true,
-    modulesRules: [
-      { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-      { type: 'ESModule', include: ['**/*.js'] },
-    ],
-    scriptPath: fileURLToPath(new URL(config.main, root)),
-    compatibilityDate: config.compatibility_date,
-    r2Buckets: [config.r2_buckets[0].binding],
-    bindings: {
-      ...secrets,
-      ...extra,
-      [config.version_metadata.binding]: { id: 'local' },
-    },
-    serviceBindings: {
-      [config.services[0].binding]: async (request) => {
-        six.push({
-          method: request.method,
-          url: request.url,
-          authorization: request.headers.get('authorization'),
-        });
-        return new Response('six', { headers: { 'content-type': 'text/plain' } });
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: config.name,
+          compatibilityDate: config.compatibility_date,
+          manifest: manifest(config.main),
+          env: {
+            [config.r2_buckets[0].binding]: { type: 'r2' },
+            ...Object.fromEntries(
+              Object.entries({ ...secrets, ...extra }).map(([name, value]) => [
+                name,
+                { type: 'text', value },
+              ])
+            ),
+            [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+            [config.services[0].binding]: {
+              type: 'fetcher',
+              handler: async (request) => {
+                six.push({
+                  method: request.method,
+                  url: request.url,
+                  authorization: request.headers.get('authorization'),
+                });
+                return new Response('six', { headers: { 'content-type': 'text/plain' } });
+              },
+            },
+          },
+        },
+        dev: {
+          outboundService: {
+            type: 'fetcher',
+            handler: async (request) => {
+              const call = {
+                method: request.method,
+                url: request.url,
+                headers: Object.fromEntries(request.headers),
+                body: await request.text(),
+              };
+              seen.push(call);
+              return state.answer(call);
+            },
+          },
+        },
       },
-    },
-    outboundService: async (request) => {
-      const call = {
-        method: request.method,
-        url: request.url,
-        headers: Object.fromEntries(request.headers),
-        body: await request.text(),
-      };
-      seen.push(call);
-      return state.answer(call);
-    },
+    ],
   });
   after(() => worker.dispose());
   const ready = worker

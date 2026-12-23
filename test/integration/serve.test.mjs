@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { Miniflare } from 'miniflare';
 import { connect, publisher } from './publisher.mjs';
+import { manifest } from './worker.mjs';
 
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
@@ -35,35 +35,50 @@ const six = `export default {
 const KIB = 1024;
 const MIB = KIB * KIB;
 const worker = new Miniflare({
+  enableDevRegistry: false,
   workers: [
     {
-      name: 'sliccy-ai',
-      modules: true,
-      modulesRules: [
-        { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-        { type: 'ESModule', include: ['**/*.js'] },
-      ],
-      scriptPath: fileURLToPath(new URL(config.main, root)),
-      compatibilityDate: config.compatibility_date,
-      r2Buckets: config.r2_buckets.map(({ binding }) => binding),
-      bindings: {
-        [config.version_metadata.binding]: { id: 'local' },
-        SERVE_LIMITS: JSON.stringify({
-          head: 1500,
-          idle: 1500,
-          ack: 1500,
-          requestBody: 3 * MIB,
-          file: 64 * KIB,
-          total: 160 * KIB,
-          files: 4,
-          pending: 2500,
-        }),
+      config: {
+        name: 'sliccy-ai',
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest(config.main),
+        env: {
+          ...Object.fromEntries(config.r2_buckets.map(({ binding }) => [binding, { type: 'r2' }])),
+          [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+          SERVE_LIMITS: {
+            type: 'text',
+            value: JSON.stringify({
+              head: 1500,
+              idle: 1500,
+              ack: 1500,
+              requestBody: 3 * MIB,
+              file: 64 * KIB,
+              total: 160 * KIB,
+              files: 4,
+              pending: 2500,
+            }),
+          },
+          V6: { type: 'worker', worker: 'hub' },
+          V6_PREVIEW: { type: 'worker', worker: 'six' },
+          SERVE: { type: 'durable-object', worker: 'sliccy-ai', exportName: 'ServeHost' },
+        },
+        exports: { ServeHost: { type: 'durable-object', storage: 'sqlite' } },
       },
-      serviceBindings: { V6: 'hub', V6_PREVIEW: 'six' },
-      durableObjects: { SERVE: { className: 'ServeHost', useSQLite: true } },
     },
-    { name: 'hub', modules: true, script: 'export default { fetch: () => new Response("v6") }' },
-    { name: 'six', modules: true, script: six, compatibilityDate: config.compatibility_date },
+    {
+      config: {
+        name: 'hub',
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest('hub.js', 'export default { fetch: () => new Response("v6") }'),
+      },
+    },
+    {
+      config: {
+        name: 'six',
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest('six.js', six),
+      },
+    },
   ],
 });
 after(() => worker.dispose());
@@ -442,7 +457,11 @@ test('stores, serves and stops a --ttl snapshot', async () => {
     ['%E0%A4%A', 'INVALID_PATH'],
   ])
     assert.equal((await (await put(path, 'x')).json()).code, code);
-  const unsized = await call(`/previews/${token}/files/u.txt`, { method: 'PUT', body: 'x' });
+  const unsized = await call(`/previews/${token}/files/u.txt`, {
+    method: 'PUT',
+    body: new Blob(['x']).stream(),
+    duplex: 'half',
+  });
   assert.equal(unsized.status, 411);
   const listed = (await (await call('/previews')).json()).previews[0];
   assert.equal(listed.files, 3);

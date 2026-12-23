@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { createDownload } from '../../src/download.js';
+import { manifest } from './worker.mjs';
 
 const REPO = 'https://github.com/ai-ecoverse/sliccy-app';
 const API = 'https://api.github.com/repos/ai-ecoverse/sliccy-app/releases/latest';
@@ -32,35 +32,43 @@ const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
 const upstream = [];
 const discoveries = [];
-const options = {
-  modules: true,
-  modulesRules: [
-    { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-    { type: 'ESModule', include: ['**/*.js'] },
+const options = (outbound, main = manifest(config.main)) => ({
+  enableDevRegistry: false,
+  workers: [
+    {
+      config: {
+        name: config.name,
+        compatibilityDate: config.compatibility_date,
+        manifest: main,
+        env: {
+          [config.r2_buckets[0].binding]: { type: 'r2' },
+          [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+          [config.services[0].binding]: {
+            type: 'fetcher',
+            handler: (req) => {
+              upstream.push(`${req.method} ${req.url}`);
+              return new Response(null, {
+                status: 302,
+                headers: {
+                  location:
+                    'https://github.com/ai-ecoverse/slicc/releases/download/v6.259.12/sliccstart-v6.259.12.dmg',
+                },
+              });
+            },
+          },
+        },
+      },
+      dev: { outboundService: { type: 'fetcher', handler: outbound } },
+    },
   ],
-  scriptPath: fileURLToPath(new URL(config.main, root)),
-  compatibilityDate: config.compatibility_date,
-  r2Buckets: [config.r2_buckets[0].binding],
-  bindings: { [config.version_metadata.binding]: { id: 'local' } },
-  outboundService: (req) => {
+});
+const worker = new Miniflare(
+  options((req) => {
     discoveries.push(req);
     assert.equal(req.url, API);
     return json();
-  },
-  serviceBindings: {
-    [config.services[0].binding]: (req) => {
-      upstream.push(`${req.method} ${req.url}`);
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location:
-            'https://github.com/ai-ecoverse/slicc/releases/download/v6.259.12/sliccstart-v6.259.12.dmg',
-        },
-      });
-    },
-  },
-};
-const worker = new Miniflare(options);
+  })
+);
 after(() => worker.dispose());
 
 test('www GET/HEAD resolve the versioned DMG without forwarding redirect input or credentials', async () => {
@@ -118,10 +126,7 @@ test('other platforms, and lookalikes of the new and the moved routes, remain V6
 });
 
 test('www GET/HEAD discovery failures return retryable unframed errors', async (t) => {
-  const broken = new Miniflare({
-    ...options,
-    outboundService: () => new Response('rate limited', { status: 403 }),
-  });
+  const broken = new Miniflare(options(() => new Response('rate limited', { status: 403 })));
   t.after(() => broken.dispose());
   for (const method of ['GET', 'HEAD']) {
     const response = await broken.dispatchFetch(DOWNLOAD_URL, { method, redirect: 'manual' });
@@ -285,26 +290,29 @@ test('a lookup dropped with its cancelled request cannot stall later requests', 
     hit = resolve;
   });
   let calls = 0;
-  const cancelling = new Miniflare({
-    ...options,
-    scriptPath: fileURLToPath(new URL('cancel.js', root)),
-    script: [
-      "import router from './src/router.js';",
-      'export default {',
-      '  fetch(request, env, ctx) {',
-      "    if (!request.headers.has('x-cancel')) return router.fetch(request, env, ctx);",
-      "    const cancelled = new Promise((resolve) => setTimeout(resolve, 100, new Response('cancelled')));",
-      '    return Promise.race([router.fetch(request, env, ctx), cancelled]);',
-      '  },',
-      '};',
-    ].join('\n'),
-    outboundService: async () => {
-      calls += 1;
-      if (calls > 1) return json();
-      hit();
-      return new Promise(() => {});
-    },
-  });
+  const cancelling = new Miniflare(
+    options(
+      async () => {
+        calls += 1;
+        if (calls > 1) return json();
+        hit();
+        return new Promise(() => {});
+      },
+      manifest(
+        'cancel.js',
+        [
+          "import router from './src/router.js';",
+          'export default {',
+          '  fetch(request, env, ctx) {',
+          "    if (!request.headers.has('x-cancel')) return router.fetch(request, env, ctx);",
+          "    const cancelled = new Promise((resolve) => setTimeout(resolve, 100, new Response('cancelled')));",
+          '    return Promise.race([router.fetch(request, env, ctx), cancelled]);',
+          '  },',
+          '};',
+        ].join('\n')
+      )
+    )
+  );
   t.after(() => cancelling.dispose());
   const first = await cancelling.dispatchFetch(DOWNLOAD_URL, {
     redirect: 'manual',

@@ -613,28 +613,57 @@ export async function boot(target, root = cwd()) {
   const part = scope(config, target);
   const main = join(p.hub, config.main);
   const sqlite = new Set(config.migrations.flatMap((entry) => entry.new_sqlite_classes ?? []));
+  const { name } = TARGETS[target];
+  const objects = part.durable_objects.bindings;
   const worker = new Miniflare({
-    modulesRoot: dirname(main),
-    modules: [{ type: 'ESModule', path: main, contents: readFileSync(main, 'utf8') }],
-    compatibilityDate: config.compatibility_date,
-    compatibilityFlags: config.compatibility_flags,
-    bindings: part.vars,
-    r2Buckets: part.r2_buckets.map((bucket) => bucket.binding),
-    durableObjects: Object.fromEntries(
-      part.durable_objects.bindings.map((binding) => [
-        binding.name,
-        { className: binding.class_name, useSQLite: sqlite.has(binding.class_name) },
-      ])
-    ),
-    assets: {
-      directory: join(p.hub, part.assets.directory),
-      binding: part.assets.binding,
-      routerConfig: {
-        has_user_worker: true,
-        invoke_user_worker_ahead_of_assets: part.assets.run_worker_first === true,
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name,
+          compatibilityDate: config.compatibility_date,
+          compatibilityFlags: config.compatibility_flags,
+          manifest: {
+            mainModule: basename(main),
+            modulesRoot: dirname(main),
+            modules: { [basename(main)]: { type: 'esm', contents: readFileSync(main, 'utf8') } },
+          },
+          env: {
+            ...Object.fromEntries(
+              Object.entries(part.vars ?? {}).map(([key, value]) => [
+                key,
+                typeof value === 'string' ? { type: 'text', value } : { type: 'json', value },
+              ])
+            ),
+            ...Object.fromEntries(
+              part.r2_buckets.map((bucket) => [bucket.binding, { type: 'r2' }])
+            ),
+            ...Object.fromEntries(
+              objects.map((binding) => [
+                binding.name,
+                { type: 'durable-object', worker: name, exportName: binding.class_name },
+              ])
+            ),
+            [part.assets.binding]: { type: 'assets' },
+          },
+          exports: Object.fromEntries(
+            objects.map((binding) => [
+              binding.class_name,
+              {
+                type: 'durable-object',
+                storage: sqlite.has(binding.class_name) ? 'sqlite' : 'legacy-kv',
+              },
+            ])
+          ),
+          assets: {
+            directory: join(p.hub, part.assets.directory),
+            hasUserWorker: true,
+            runWorkerFirst: part.assets.run_worker_first === true,
+            notFoundHandling: part.assets.not_found_handling,
+          },
+        },
       },
-      assetConfig: { not_found_handling: part.assets.not_found_handling },
-    },
+    ],
   });
   try {
     await probe((url, init) => worker.dispatchFetch(url, init), TARGETS[target].origin, {
