@@ -28,7 +28,7 @@
     "@ai-ecoverse/slicc-shared-web": "3.17.3",
     "@biomejs/biome": "2.6.11",
     "lefthook": "2.3.3",
-    "miniflare": "5.20261210.0",
+    "miniflare": "5.20261210.1",
     "monocart-coverage-reports": "3.3.2",
     "playwright-core": "1.66.0",
     "semantic-release": "26.0.2",
