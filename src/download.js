@@ -94,14 +94,18 @@ export function createDownload({ fetcher = fetch, now = Date.now, timeoutMs = 50
       });
       pending = current;
     }
+    const shared = pending;
     let deadline;
     try {
       return await Promise.race([
-        pending.location,
+        shared.location,
         new Promise((resolve) => {
           deadline = setTimeout(resolve, timeoutMs, null);
         }),
       ]);
+    } catch {
+      if (pending === shared) pending = null;
+      return null;
     } finally {
       clearTimeout(deadline);
     }
