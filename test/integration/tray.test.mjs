@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
+import { manifest } from './worker.mjs';
 
 const root = new URL('../../', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('wrangler.json', root)));
@@ -41,21 +41,27 @@ async function answer(request) {
 }`;
 
 const worker = new Miniflare({
+  enableDevRegistry: false,
   workers: [
     {
-      name: 'sliccy-ai',
-      modules: true,
-      modulesRules: [
-        { type: 'Text', include: ['**/slicc-serve-bridge/preview-bridge.js'] },
-        { type: 'ESModule', include: ['**/*.js'] },
-      ],
-      scriptPath: fileURLToPath(new URL(config.main, root)),
-      compatibilityDate: config.compatibility_date,
-      r2Buckets: [config.r2_buckets[0].binding],
-      bindings: { [config.version_metadata.binding]: { id: 'local' } },
-      serviceBindings: { [config.services[0].binding]: 'hub' },
+      config: {
+        name: 'sliccy-ai',
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest(config.main),
+        env: {
+          [config.r2_buckets[0].binding]: { type: 'r2' },
+          [config.version_metadata.binding]: { type: 'json', value: { id: 'local' } },
+          [config.services[0].binding]: { type: 'worker', worker: 'hub' },
+        },
+      },
     },
-    { name: 'hub', modules: true, script: hub, compatibilityDate: config.compatibility_date },
+    {
+      config: {
+        name: 'hub',
+        compatibilityDate: config.compatibility_date,
+        manifest: manifest('hub.js', hub),
+      },
+    },
   ],
 });
 after(() => worker.dispose());
