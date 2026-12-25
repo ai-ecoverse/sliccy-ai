@@ -30,7 +30,7 @@
     "lefthook": "2.3.3",
     "miniflare": "5.20261210.1",
     "monocart-coverage-reports": "3.3.2",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "semantic-release": "26.0.2",
     "wrangler": "4.175.0",
     "ws": "8.23.3"
