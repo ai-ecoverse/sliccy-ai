@@ -33,6 +33,6 @@
     "playwright-core": "1.66.1",
     "semantic-release": "26.0.2",
     "wrangler": "4.176.0",
-    "ws": "8.23.3"
+    "ws": "8.23.4"
   }
 }
