@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { env } from 'node:process';
 import { before, test } from 'node:test';
 import WebSocket from 'ws';
-import { get, override, version } from './live.mjs';
+import { attach, get, opened, override, version } from './live.mjs';
 
 const seven = 'https://seven.sliccy.ai';
 const hubLabel = `https://${'0'.repeat(20)}-${'0'.repeat(32)}.sliccy.now/`;
@@ -56,9 +56,10 @@ test("a real six preview is served by six's hub, byte for byte", async (t) => {
   const token = tray.capabilities.controller.token;
   const path = new URL(tray.capabilities.controller.url).pathname;
   const controllerId = crypto.randomUUID();
-  const { leaderKey } = await (
-    await post(`${seven}${path}`, { controllerId, runtime: 'sliccy-ai-live' })
-  ).json();
+  const attached = await attach(`${seven}${path}`, { controllerId, runtime: 'sliccy-ai-live' });
+  assert.equal(attached.status, 200);
+  const { role, leaderKey } = await attached.json();
+  assert.equal(role, 'leader');
   const leader = new WebSocket(
     `wss://seven.sliccy.ai${path}?controllerId=${controllerId}&leaderKey=${leaderKey}`,
     { headers: override }
@@ -81,10 +82,7 @@ test("a real six preview is served by six's hub, byte for byte", async (t) => {
       })
     );
   });
-  await new Promise((resolve, reject) => {
-    leader.once('open', resolve);
-    leader.once('error', reject);
-  });
+  await opened(leader);
   const auth = { authorization: `Bearer ${token}` };
   try {
     const minted = await (
@@ -159,10 +157,7 @@ test('a hub preview relays full HTTP to its publisher, and a snapshot is served'
     socket.send(frame);
     socket.send(JSON.stringify({ type: 'http.response.end', id: message.id }));
   });
-  await new Promise((resolve, reject) => {
-    socket.once('open', resolve);
-    socket.once('error', reject);
-  });
+  await opened(socket);
   try {
     const mint = async (body) =>
       (await call('/previews', { method: 'POST', body: JSON.stringify(body) })).json();
