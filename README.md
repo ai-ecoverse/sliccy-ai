@@ -1,5 +1,7 @@
 # sliccy-ai
 
+![A felt tree with five lit tree houses, each one a browser window](https://raw.githubusercontent.com/ai-ecoverse/sliccy-ai/main/docs/hero.webp)
+
 The Cloudflare Worker behind `*.sliccy.ai` and `*.sliccy.now`. It serves SLICC 7 ("seven") from the R2 bucket `slicc-bios`, one origin per release, and runs the small services seven needs around it: branch publishing, the vault's hosting, installer URLs, the serve hub for public previews, an ntfy webhook gateway and Adobe Support.
 
 - <https://seven.sliccy.ai/>: the `main` branch of [slicc-bios](https://github.com/ai-ecoverse/slicc-bios);
